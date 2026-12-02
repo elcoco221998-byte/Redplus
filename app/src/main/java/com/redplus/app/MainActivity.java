@@ -736,7 +736,20 @@ public class MainActivity extends Activity {
         player.setElevation(dp(10));
         root.addView(player, new FrameLayout.LayoutParams(dp(10), dp(10), Gravity.TOP | Gravity.START));
 
-        WebView w = player.web;
+        configureWeb(player.web);
+
+        player.setListener(new PlayerView.Listener() {
+            @Override public void onMinimize() { setMode(Mode.MINI, true); }
+            @Override public void onExpand() { setMode(Mode.FULL, true); }
+            @Override public void onFullscreen() { setMode(mode == Mode.FULLSCREEN ? Mode.FULL : Mode.FULLSCREEN, true); }
+            @Override public void onTogglePlay() { togglePlay(); }
+            @Override public void onSeek(double sec) { seekTo(sec); }
+            @Override public void onSeekBy(int sec) { seek(sec); }
+        });
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void configureWeb(WebView w) {
         WebSettings s = w.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -755,15 +768,14 @@ public class MainActivity extends Activity {
         }
         w.setWebViewClient(new PlayerClient());
         w.setWebChromeClient(new WebChromeClient());
+    }
 
-        player.setListener(new PlayerView.Listener() {
-            @Override public void onMinimize() { setMode(Mode.MINI, true); }
-            @Override public void onExpand() { setMode(Mode.FULL, true); }
-            @Override public void onFullscreen() { setMode(mode == Mode.FULLSCREEN ? Mode.FULL : Mode.FULLSCREEN, true); }
-            @Override public void onTogglePlay() { togglePlay(); }
-            @Override public void onSeek(double sec) { seekTo(sec); }
-            @Override public void onSeekBy(int sec) { seek(sec); }
-        });
+    /** El proceso interno del reproductor se cayó: se crea uno nuevo y el video sigue. */
+    private void recoverPlayer() {
+        final String id = currentId;
+        final int pos = (int) (player.position() / 1000);
+        configureWeb(player.recreateWeb());
+        if (!id.isEmpty() && mode != Mode.NONE) loadPlayer(id, pos);
     }
 
     private void loadPlayer(final String id, final int startSec) {
@@ -973,6 +985,14 @@ public class MainActivity extends Activity {
     }
 
     private class PlayerClient extends WebViewClient {
+        @Override
+        public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+            // Sin esto Android cierra toda la app cuando el sistema mata al reproductor.
+            if (player != null && view == player.web) ui.post(MainActivity.this::recoverPlayer);
+            else view.destroy();
+            return true;
+        }
+
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             if (prefs.getBoolean("adblock", true) && isBlocked(request.getUrl())) {

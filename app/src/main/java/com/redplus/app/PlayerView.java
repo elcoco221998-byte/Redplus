@@ -37,7 +37,7 @@ public class PlayerView extends FrameLayout {
         void onSeekBy(int seconds);
     }
 
-    final RedWebView web;
+    RedWebView web;
     private final FrameLayout controls;
     private final ImageView playBtn, fullBtn, downBtn;
     private final SeekBar seek;
@@ -173,6 +173,17 @@ public class PlayerView extends FrameLayout {
     }
 
     void setListener(Listener l) { listener = l; }
+
+    /** Cambia el WebView por uno nuevo (si el proceso del reproductor se cayó). */
+    RedWebView recreateWeb() {
+        RedWebView old = web;
+        removeView(old);
+        try { old.destroy(); } catch (Exception ignored) { }
+        web = new RedWebView(getContext());
+        web.setBackgroundColor(Color.BLACK);
+        addView(web, 0, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        return web;
+    }
 
     private void seekBy(int s) {
         if (listener != null) listener.onSeekBy(s);
