@@ -174,7 +174,6 @@ public class MainActivity extends Activity {
         setupWatch();
         addSplash();
 
-        startPlaybackService();
         requestNotificationPermission();
         askBatteryOptimizationOnce();
         setupInAppDns();
@@ -855,7 +854,7 @@ public class MainActivity extends Activity {
     private void closePlayer() {
         pause();
         currentId = "";
-        PlaybackService.updateState(this, false, "RedPlus", "Hecho por Zeus28", "", 0, 0);
+        stopService(new Intent(this, PlaybackService.class));   // sin video: sin notificación
         player.web.loadUrl("about:blank");
         setMode(Mode.NONE, true);
     }
@@ -863,6 +862,7 @@ public class MainActivity extends Activity {
     private void setMode(Mode m, boolean animate) {
         Mode prev = mode;
         mode = m;
+        if (prev != m) Diag.log("modo " + prev + " -> " + m);
         player.setMode(m == Mode.MINI, m == Mode.FULLSCREEN);
 
         // Orientación y barras del sistema
@@ -1194,9 +1194,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void startPlaybackService() {
-        startForegroundService(new Intent(this, PlaybackService.class));
-    }
 
     private void requestNotificationPermission() {
         if (Build.VERSION.SDK_INT >= 33

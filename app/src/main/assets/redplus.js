@@ -280,6 +280,27 @@
     if (v.volume <= 0.05) v.volume = 1;
     mutedByUs = false;
   }
+  // Vigilante: si el video dice "reproduciendo" pero el tiempo no avanza, se destraba
+  // solo (máximo 3 veces por video, para no quedar como disco rayado).
+  var wdT = -1, wdMove = 0, wdLast = 0, wdId = '', wdCount = 0;
+  function watchdog(v, now) {
+    var id = videoId();
+    if (id !== wdId) { wdId = id; wdCount = 0; }
+    if (v.paused || v.ended || isAd() || !id) { wdMove = now; wdT = v.currentTime; return; }
+    if (v.currentTime !== wdT) { wdT = v.currentTime; wdMove = now; return; }
+    if (now - wdMove < 4000 || now - wdLast < 8000 || wdCount >= 3) return;
+    wdLast = now; wdCount++;
+    log('trabado rs=' + v.readyState + ' ns=' + v.networkState + ' -> destrabar #' + wdCount);
+    doSeek(Math.max(0, v.currentTime - 0.3));
+    doPlay('destrabar');
+  }
+  window.__redplusKick = function () {
+    var v = vid(); if (!v) return;
+    window.__redplusUserPaused = false;
+    log('kick rs=' + v.readyState + ' paused=' + v.paused);
+    if (!v.paused && v.readyState < 3) doSeek(Math.max(0, v.currentTime - 0.3));
+    doPlay('kick');
+  };
   var fixedFor = null, started = false, lastTick = 0, endedFor = '';
   function playerTick(v) {
     var root = document.head || document.documentElement;
@@ -315,6 +336,7 @@
       if (!v.paused) ensureSound(v);
     }
     var now = Date.now();
+    watchdog(v, now);
     if (now - lastTick > 450) {
       lastTick = now;
       try {
@@ -344,6 +366,7 @@
   window.__redplusToggle = function () {
     var v = vid(); if (!v) return;
     if (v.paused) { window.__redplusUserPaused = false; doPlay('user'); }
+    else if (v.readyState < 3 && Date.now() - wdMove > 1500) { window.__redplusKick(); } // trabado: no pausar, destrabar
     else { window.__redplusUserPaused = true; doPause('user'); }
   };
   window.__redplusPlay = function () { window.__redplusUserPaused = false; doPlay('cmd'); };

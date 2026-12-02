@@ -82,7 +82,12 @@ public class PlaybackService extends Service {
         Intent i = new Intent(ctx, PlaybackService.class).setAction(ACTION_STATE)
                 .putExtra("playing", playing).putExtra("title", title).putExtra("author", author)
                 .putExtra("id", id).putExtra("duration", duration).putExtra("position", position);
-        send(ctx, i);
+        if (running) {
+            send(ctx, i);
+        } else if (playing) {
+            // La notificación aparece solo cuando de verdad empieza a sonar algo.
+            try { ctx.startForegroundService(i); } catch (Exception ignored) { }
+        }
     }
 
     static void setSleepTimer(Context ctx, int minutes) {
@@ -96,9 +101,13 @@ public class PlaybackService extends Service {
         }
     }
 
+    /** true mientras el servicio (y su notificación) existen. */
+    static volatile boolean running;
+
     @Override
     public void onCreate() {
         super.onCreate();
+        running = true;
         NotificationManager nm = getSystemService(NotificationManager.class);
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Reproducción", NotificationManager.IMPORTANCE_LOW);
         ch.setShowBadge(false);
@@ -311,6 +320,7 @@ public class PlaybackService extends Service {
 
     @Override
     public void onDestroy() {
+        running = false;
         handler.removeCallbacksAndMessages(null);
         sleepAt = 0;
         setLocks(false);
