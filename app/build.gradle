@@ -41,8 +41,8 @@ android {
         applicationId 'com.redplus.app'
         minSdk 26
         targetSdk 34
-        versionCode 9
-        versionName '3.0.3'
+        versionCode 10
+        versionName '3.0.4'
     }
 
     signingConfigs {

@@ -15,6 +15,7 @@ import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -776,6 +777,7 @@ public class MainActivity extends Activity {
         final int pos = (int) (player.position() / 1000);
         configureWeb(player.recreateWeb());
         if (!id.isEmpty() && mode != Mode.NONE) loadPlayer(id, pos);
+        root.post(() -> layoutPlayer(false));
     }
 
     private void loadPlayer(final String id, final int startSec) {
@@ -880,6 +882,15 @@ public class MainActivity extends Activity {
         }
         player.setTranslationX(x);
         player.setTranslationY(y);
+        // La página del video nunca se achica: si YouTube ve su ventana de 114 px, rehace el
+        // reproductor y el video se queda parado. En la miniatura se dibuja a escala.
+        int W = root.getWidth(), H = root.getHeight();
+        if (W > 0 && w < W && mode != Mode.FULLSCREEN) {
+            int fw = W, fh = Math.min(W * 9 / 16, (int) (H * 0.45f));
+            player.setWebFrame(fw, fh, w / (float) fw, h / (float) fh);
+        } else {
+            player.setWebFrame(0, 0, 1f, 1f);
+        }
     }
 
     private void setSystemBars(boolean show) {
@@ -909,11 +920,28 @@ public class MainActivity extends Activity {
         });
     }
 
-    void togglePlay() { runJs("window.__redplusToggle&&window.__redplusToggle()"); }
+    void togglePlay() {
+        boolean wantPlay = !player.isPlaying();
+        runJs("window.__redplusToggle&&window.__redplusToggle()");
+        if (wantPlay) watchPlayStart(); else playRequestAt = 0;
+    }
 
-    void play() { runJs("window.__redplusPlay&&window.__redplusPlay()"); }
+    /** Si el usuario da play y el video sigue parado, se recarga desde el mismo segundo. */
+    private long playRequestAt;
+    private void watchPlayStart() {
+        final long req = playRequestAt = SystemClock.uptimeMillis();
+        final String id = currentId;
+        final long pos = player.position();
+        ui.postDelayed(() -> {
+            if (req != playRequestAt || player.isPlaying() || mode == Mode.NONE
+                    || id.isEmpty() || !id.equals(currentId)) return;
+            loadPlayer(id, (int) (pos / 1000));
+        }, 3500);
+    }
 
-    void pause() { runJs("window.__redplusPause&&window.__redplusPause()"); }
+    void play() { runJs("window.__redplusPlay&&window.__redplusPlay()"); if (!player.isPlaying()) watchPlayStart(); }
+
+    void pause() { playRequestAt = 0; runJs("window.__redplusPause&&window.__redplusPause()"); }
 
     void seek(int seconds) { runJs("window.__redplusSeek&&window.__redplusSeek(" + seconds + ")"); }
 

@@ -174,6 +174,22 @@ public class PlayerView extends FrameLayout {
 
     void setListener(Listener l) { listener = l; }
 
+    /** Tamaño fijo del WebView (0 = ocupa todo) y escala con la que se dibuja. */
+    void setWebFrame(int w, int h, float sx, float sy) {
+        int lw = w > 0 ? w : ViewGroup.LayoutParams.MATCH_PARENT;
+        int lh = h > 0 ? h : ViewGroup.LayoutParams.MATCH_PARENT;
+        ViewGroup.LayoutParams lp = web.getLayoutParams();
+        if (lp.width != lw || lp.height != lh) {
+            lp.width = lw;
+            lp.height = lh;
+            web.setLayoutParams(lp);
+        }
+        web.setPivotX(0);
+        web.setPivotY(0);
+        web.setScaleX(sx);
+        web.setScaleY(sy);
+    }
+
     /** Cambia el WebView por uno nuevo (si el proceso del reproductor se cayó). */
     RedWebView recreateWeb() {
         RedWebView old = web;
