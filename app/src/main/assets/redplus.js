@@ -304,6 +304,33 @@
     d.classList.toggle('redplus-mini', !!on);
     log('mini ' + (on ? 'en vivo' : 'off'));
   };
+  // Miniatura en movimiento: el reproductor sigue grande (detrás de la lista) y aquí se copian
+  // cuadros pequeños del video para la barra mini, ~10 por segundo.
+  var frameCheck = 0, frameTimer = 0, frameCanvas = null, frameLastT = -1, frameFails = 0;
+  window.__redplusMiniFrames = function (on, w, h) {
+    clearInterval(frameTimer); frameTimer = 0; frameLastT = -1;
+    if (!on) return;
+    if (!frameCanvas) frameCanvas = document.createElement('canvas');
+    frameCanvas.width = w || 228; frameCanvas.height = h || 128;
+    var ctx = frameCanvas.getContext('2d');
+    frameTimer = setInterval(function () {
+      var v = document.querySelector('video'), b = bridge();
+      if (!v || !b || !b.onFrame || v.readyState < 2 || !v.videoWidth) return;
+      if (v.currentTime === frameLastT) return;
+      frameLastT = v.currentTime;
+      try {
+        var cw = frameCanvas.width, ch = frameCanvas.height;
+        var s = Math.max(cw / v.videoWidth, ch / v.videoHeight);
+        var dw = v.videoWidth * s, dh = v.videoHeight * s;
+        ctx.drawImage(v, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
+        var url = frameCanvas.toDataURL('image/jpeg', 0.7);
+        b.onFrame(url.substring(url.indexOf(',') + 1));
+      } catch (e) {
+        if (++frameFails <= 3) log('frame error ' + e.name);
+        if (frameFails > 20) { clearInterval(frameTimer); frameTimer = 0; }
+      }
+    }, 100);
+  };
   var soundFor = '', soundTries = 0;
   function ensureSound(v) {
     if (!v.muted && v.volume > 0.05) return;
@@ -375,6 +402,15 @@
     }
     var now = Date.now();
     watchdog(v, now);
+    // Página nueva estando en mini (p. ej. siguiente video): la app sigue pidiendo cuadros.
+    if (now - frameCheck > 1000) {
+      frameCheck = now;
+      try {
+        var bb = bridge(), want = bb && bb.framesWanted ? bb.framesWanted() : '';
+        if (want && !frameTimer) { var wh = String(want).split('x'); window.__redplusMiniFrames(true, +wh[0], +wh[1]); }
+        else if (!want && frameTimer) window.__redplusMiniFrames(false);
+      } catch (e) {}
+    }
     if (now - lastTick > 450) {
       lastTick = now;
       try {

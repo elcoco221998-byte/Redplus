@@ -166,7 +166,6 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         instance = this;
         prefs = getSharedPreferences("redplus", MODE_PRIVATE);
-        miniLive = prefs.getInt("mini_live_fails", 0) < 2;
         injectJs = readAsset("redplus.js");
         setContentView(R.layout.activity_main);
         bindViews();
@@ -957,7 +956,7 @@ public class MainActivity extends Activity {
 
     private static final int MINI_W = 114, MINI_H = 64;
     /** Miniatura con video en movimiento; si en este teléfono se traba, se pasa a la de imagen. */
-    private boolean miniLive = true;
+    private boolean miniLive = false;   // la ventana recortada se traba: se usa la copia de cuadros
     private long miniEnteredAt, miniLastMoveAt, miniLastPos = -1, userPauseAt;
 
     private void checkMiniLive(long posMs, boolean isPlaying) {
@@ -978,6 +977,8 @@ public class MainActivity extends Activity {
     }
 
     private String miniThumbId = "";
+    private volatile boolean frameBusy;
+    private final ExecutorService frameExec = Executors.newSingleThreadExecutor();
     private void updateMiniThumb() {
         if (miniThumb == null || currentId.isEmpty() || currentId.equals(miniThumbId)) return;
         miniThumbId = currentId;
@@ -996,6 +997,8 @@ public class MainActivity extends Activity {
         boolean live = mode == Mode.MINI && miniLive;
         player.setTranslationZ(mode == Mode.MINI && !live ? -dp(30) : 0);
         runJs("window.__redplusMini&&window.__redplusMini(" + live + "," + MINI_W + "," + MINI_H + ")");
+        runJs("window.__redplusMiniFrames&&window.__redplusMiniFrames(" + (mode == Mode.MINI) + ","
+                + dp(MINI_W) + "," + dp(MINI_H) + ")");
         if (live) {
             // Miniatura en vivo: una "ventana" de 114x64 sobre la esquina del reproductor, que
             // sigue del mismo tamaño (sin escalar); la página dibuja el video pequeño ahí.
@@ -1172,6 +1175,30 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void onAd() { loadOk = true; }
+
+        @JavascriptInterface
+        public String framesWanted() { return mode == Mode.MINI ? dp(MINI_W) + "x" + dp(MINI_H) : ""; }
+
+        @JavascriptInterface
+        public void onFrame(String jpegBase64) {
+            if (mode != Mode.MINI || frameBusy) return;   // si va atrasado, se salta cuadros
+            frameBusy = true;
+            frameExec.execute(() -> {
+                try {
+                    byte[] data = android.util.Base64.decode(jpegBase64, android.util.Base64.DEFAULT);
+                    final android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length);
+                    if (bmp != null) ui.post(() -> {
+                        if (mode == Mode.MINI && miniThumb != null) {
+                            miniThumbId = currentId;   // ya no hace falta la imagen fija
+                            miniThumb.setImageBitmap(bmp);
+                        }
+                    });
+                } catch (Exception ignored) {
+                } finally {
+                    frameBusy = false;
+                }
+            });
+        }
 
         @JavascriptInterface
         public void onPlayability(String status, String reason) {
