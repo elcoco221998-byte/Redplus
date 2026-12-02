@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@color/rp_bg">
+
+    <!-- ================= Inicio / resultados ================= -->
+    <LinearLayout android:id="@+id/browse" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <LinearLayout android:id="@+id/appbar" android:layout_width="match_parent" android:layout_height="56dp"
+            android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="12dp"
+            android:paddingEnd="4dp">
+            <ImageView android:id="@+id/btn_back" android:layout_width="44dp" android:layout_height="44dp"
+                android:padding="10dp" android:src="@drawable/ic_arrow_back" android:visibility="gone"
+                android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Atrás" />
+            <LinearLayout android:id="@+id/brand" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:gravity="center_vertical">
+                <ImageView android:layout_width="30dp" android:layout_height="22dp" android:padding="2dp"
+                    android:background="@drawable/bg_logo_small" android:src="@drawable/ic_launcher_foreground_small"
+                    android:scaleType="centerInside" android:importantForAccessibility="no" />
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp" android:text="RedPlus" android:textColor="#FFF1F1F1"
+                    android:textSize="20sp" android:textStyle="bold" android:letterSpacing="-0.03" />
+            </LinearLayout>
+            <TextView android:id="@+id/query_pill" android:layout_width="0dp" android:layout_height="38dp"
+                android:layout_weight="1" android:layout_marginStart="4dp" android:layout_marginEnd="4dp"
+                android:background="@drawable/bg_search_input" android:gravity="center_vertical"
+                android:paddingStart="16dp" android:paddingEnd="16dp" android:singleLine="true"
+                android:ellipsize="end" android:textColor="#FFF1F1F1" android:textSize="15sp"
+                android:visibility="gone" />
+            <View android:id="@+id/appbar_space" android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+            <ImageView android:id="@+id/btn_search" android:layout_width="44dp" android:layout_height="44dp"
+                android:padding="10dp" android:src="@drawable/ic_search"
+                android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Buscar" />
+            <ImageView android:id="@+id/btn_settings" android:layout_width="44dp" android:layout_height="44dp"
+                android:padding="11dp" android:src="@drawable/ic_settings"
+                android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Ajustes" />
+        </LinearLayout>
+
+        <HorizontalScrollView android:id="@+id/chips_scroll" android:layout_width="match_parent"
+            android:layout_height="48dp" android:scrollbars="none">
+            <LinearLayout android:id="@+id/chips" android:layout_width="wrap_content" android:layout_height="match_parent"
+                android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="12dp"
+                android:paddingEnd="12dp" />
+        </HorizontalScrollView>
+
+        <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+            <androidx.swiperefreshlayout.widget.SwipeRefreshLayout android:id="@+id/refresh"
+                android:layout_width="match_parent" android:layout_height="match_parent">
+                <androidx.recyclerview.widget.RecyclerView android:id="@+id/feed"
+                    android:layout_width="match_parent" android:layout_height="match_parent"
+                    android:clipToPadding="false" />
+            </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+            <ProgressBar android:id="@+id/feed_loading" android:layout_width="44dp" android:layout_height="44dp"
+                android:layout_gravity="center" android:indeterminateTint="@color/rp_red" />
+            <TextView android:id="@+id/feed_empty" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_gravity="center" android:gravity="center" android:padding="24dp"
+                android:textColor="#FFAAAAAA" android:textSize="15sp" android:visibility="gone"
+                android:drawableTop="@drawable/ic_wifi_off" android:drawablePadding="12dp"
+                android:drawableTint="#FF717171" />
+        </FrameLayout>
+    </LinearLayout>
+
+    <!-- ================= Pantalla del video ================= -->
+    <FrameLayout android:id="@+id/watch_layer" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:background="@color/rp_bg" android:visibility="gone" android:clickable="true">
+        <androidx.recyclerview.widget.RecyclerView android:id="@+id/watch_list"
+            android:layout_width="match_parent" android:layout_height="match_parent" android:clipToPadding="false" />
+    </FrameLayout>
+
+    <!-- ================= Mini reproductor ================= -->
+    <LinearLayout android:id="@+id/mini_bar" android:layout_width="match_parent" android:layout_height="64dp"
+        android:layout_gravity="bottom" android:orientation="horizontal" android:gravity="center_vertical"
+        android:background="#FF212121" android:elevation="8dp" android:visibility="gone" android:clickable="true">
+        <Space android:layout_width="114dp" android:layout_height="match_parent" />
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical" android:paddingStart="12dp" android:paddingEnd="4dp">
+            <TextView android:id="@+id/mini_title" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:textColor="#FFF1F1F1" android:textSize="14sp" android:singleLine="true" android:ellipsize="end" />
+            <TextView android:id="@+id/mini_channel" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:textColor="#FFAAAAAA" android:textSize="12sp" android:singleLine="true" android:ellipsize="end" />
+        </LinearLayout>
+        <ImageView android:id="@+id/mini_play" android:layout_width="48dp" android:layout_height="48dp"
+            android:padding="12dp" android:src="@drawable/ic_pause"
+            android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Reproducir o pausar" />
+        <ImageView android:id="@+id/mini_close" android:layout_width="48dp" android:layout_height="48dp"
+            android:padding="13dp" android:src="@drawable/ic_close"
+            android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Cerrar" />
+    </LinearLayout>
+
+    <!-- ================= Buscador ================= -->
+    <LinearLayout android:id="@+id/search_layer" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="vertical" android:background="@color/rp_bg" android:visibility="gone"
+        android:clickable="true">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="56dp" android:orientation="horizontal"
+            android:gravity="center_vertical" android:paddingStart="4dp" android:paddingEnd="8dp">
+            <ImageView android:id="@+id/search_back" android:layout_width="44dp" android:layout_height="44dp"
+                android:padding="10dp" android:src="@drawable/ic_arrow_back"
+                android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Atrás" />
+            <EditText android:id="@+id/search_input" android:layout_width="0dp" android:layout_height="40dp"
+                android:layout_weight="1" android:layout_marginStart="4dp" android:background="@drawable/bg_search_input"
+                android:hint="Buscar en RedPlus" android:textColorHint="#FF8A8A8A" android:textColor="#FFF1F1F1"
+                android:textSize="16sp" android:paddingStart="16dp" android:paddingEnd="16dp" android:singleLine="true"
+                android:imeOptions="actionSearch" android:inputType="text" android:textCursorDrawable="@null" />
+            <ImageView android:id="@+id/search_clear" android:layout_width="44dp" android:layout_height="44dp"
+                android:padding="12dp" android:src="@drawable/ic_close" android:visibility="gone"
+                android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Borrar" />
+        </LinearLayout>
+        <androidx.recyclerview.widget.RecyclerView android:id="@+id/suggestions"
+            android:layout_width="match_parent" android:layout_height="match_parent" />
+    </LinearLayout>
+</FrameLayout>

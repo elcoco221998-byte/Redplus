@@ -36,18 +36,12 @@ public class SettingsActivity extends AppCompatActivity {
         bindSwitch(R.id.row_adblock, R.id.sw_adblock, "adblock", true);
         bindSwitch(R.id.row_sponsor, R.id.sw_sponsor, "sponsorblock", true);
         bindSwitch(R.id.row_loop, R.id.sw_loop, "loop", false);
-        bindSwitch(R.id.row_mini, R.id.sw_mini, "miniplayer", true);
+        bindSwitch(R.id.row_mini, R.id.sw_mini, "autoplay", true);
 
         findViewById(R.id.row_speed).setOnClickListener(v -> chooseSpeed());
         findViewById(R.id.row_bg).setOnClickListener(v -> chooseBgMode());
         findViewById(R.id.row_timer).setOnClickListener(v -> chooseTimer());
         findViewById(R.id.row_battery).setOnClickListener(v -> openBattery());
-        findViewById(R.id.row_music).setOnClickListener(v -> {
-            startActivity(new Intent(this, MainActivity.class)
-                    .setAction(Intent.ACTION_VIEW).setData(Uri.parse("https://music.youtube.com/"))
-                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP));
-            finish();
-        });
         findViewById(R.id.row_about).setOnClickListener(v -> about());
         refresh();
     }

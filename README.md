@@ -1,7 +1,7 @@
 # RedPlus
 
-App Android que abre YouTube directamente, sin anuncios y con reproducción en segundo plano
-(sigue sonando con la pantalla apagada).
+App Android con interfaz nativa para ver YouTube sin anuncios y en segundo plano: inicio con
+categorías, buscador con sugerencias, pantalla de video con relacionados, mini reproductor y controles propios.
 
 Hecho por **Zeus28**. La APK se genera con GitHub Actions (artefacto `RedPlus-apk`) o con `./gradlew assembleRelease`.
 

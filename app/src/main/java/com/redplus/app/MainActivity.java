@@ -1,18 +1,17 @@
 package com.redplus.app;
 
 import android.Manifest;
+import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.PictureInPictureParams;
-import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
-import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -20,13 +19,20 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.util.Rational;
 import android.util.TypedValue;
+import android.view.ContextThemeWrapper;
 import android.view.Gravity;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.view.animation.DecelerateInterpolator;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
@@ -35,30 +41,42 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import androidx.annotation.NonNull;
 import androidx.core.splashscreen.SplashScreen;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import androidx.webkit.ProxyConfig;
 import androidx.webkit.ProxyController;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
+import com.bumptech.glide.Glide;
+import com.bumptech.glide.request.RequestOptions;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
 
-    private static final String HOME_URL = "https://m.youtube.com/";
+    static final String ACTION_SEARCH = "com.redplus.app.OPEN_SEARCH";
     private static final int REQ_NOTIF = 2;
 
     /** Referencia para que el servicio de notificación pueda controlar el reproductor. */
@@ -66,25 +84,61 @@ public class MainActivity extends Activity {
 
     private static LocalProxy proxy;
 
-    private RedWebView webView;
-    private FrameLayout root;
-    private SwipeRefreshLayout swipe;
-    private ProgressBar progress;
-    private View splash;
-    private View offline;
-    private boolean splashGone;
-    private View customView;
-    private WebChromeClient.CustomViewCallback customViewCallback;
+    // Categorías (la primera es el inicio de YouTube).
+    private static final String[][] CHIPS = {
+            {"Para ti", ""}, {"Música", "música"}, {"Mixes", "mix música"}, {"Gaming", "gaming"},
+            {"Noticias", "noticias"}, {"En vivo", "en vivo ahora"}, {"Deportes", "deportes"},
+            {"Comedia", "comedia"}, {"Podcasts", "podcast"}, {"Aprender", "aprender"}, {"Películas", "tráiler película"}
+    };
+
+    private enum Mode { NONE, FULL, MINI, FULLSCREEN }
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService net = Executors.newFixedThreadPool(3);
+    private SharedPreferences prefs;
     private String injectJs;
     private boolean documentStartSupported;
-    private SharedPreferences prefs;
+    private boolean proxyReady;
+    private Runnable pendingLoad;
 
-    private volatile boolean adblock = true;
+    // Vistas
+    private FrameLayout root;
+    private View watchLayer, miniBar, searchLayer, splash;
+    private TextView queryPill, feedEmpty, miniTitle, miniChannel;
+    private ImageView btnBack, miniPlay;
+    private View brand, appbarSpace, chipsScroll;
+    private LinearLayout chipsBox;
+    private RecyclerView feed, watchList, suggestions;
+    private SwipeRefreshLayout refresh;
+    private ProgressBar feedLoading;
+    private EditText searchInput;
+    private PlayerView player;
+
+    // Estado de la lista
+    private VideoAdapter feedAdapter, watchAdapter;
+    private SuggestAdapter suggestAdapter;
+    private int chipIndex = 0;
+    private String currentQuery;       // null = inicio
+    private String feedEndpoint = "browse";
+    private String feedContinuation;
+    private int feedGen;
+    private String lastFeedQuery;
+    private boolean lastFeedHome;
+
+    // Estado del reproductor
+    private Mode mode = Mode.NONE;
+    private Mode modeBeforePip = Mode.NONE;
+    private String currentId = "";
+    private YouTubeApi.Video currentVideo;
+    private YouTubeApi.WatchInfo currentInfo;
+    private boolean descExpanded;
     private volatile boolean playing;
-    private volatile String videoId = "";
-    private volatile String videoTitle = "";
+    private long lastEndedAt;
+    private ValueAnimator anim;
 
-    // Dominios / rutas de publicidad y rastreo que se bloquean dentro de la app.
+    private final Runnable suggestTask = this::loadSuggestions;
+
+    // Dominios / rutas de publicidad y rastreo que se bloquean en el reproductor.
     private static final String[] BLOCKED_HOSTS = {
             "doubleclick.net", "googleadservices.com", "googlesyndication.com",
             "google-analytics.com", "googletagservices.com", "googletagmanager.com",
@@ -96,93 +150,38 @@ public class MainActivity extends Activity {
             "/youtubei/v1/log_event", "/api/stats/qoe?adformat", "/ad_data_", "/generate_204?ad"
     };
 
-    @SuppressLint("SetJavaScriptEnabled")
+    // =====================================================================
+    // Ciclo de vida
+    // =====================================================================
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         SplashScreen.installSplashScreen(this);
         super.onCreate(savedInstanceState);
         instance = this;
         prefs = getSharedPreferences("redplus", MODE_PRIVATE);
-        adblock = prefs.getBoolean("adblock", true);
-
         injectJs = readAsset("redplus.js");
-
-        buildUi();
-
-        WebSettings s = webView.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setDatabaseEnabled(true);
-        s.setMediaPlaybackRequiresUserGesture(false);
-        s.setLoadWithOverviewMode(true);
-        s.setUseWideViewPort(true);
-        s.setSupportMultipleWindows(false);
-        // Quita la marca "wv" para que YouTube/Google traten la app como Chrome normal.
-        s.setUserAgentString(s.getUserAgentString().replace("; wv", ""));
-
-        CookieManager cm = CookieManager.getInstance();
-        cm.setAcceptCookie(true);
-        cm.setAcceptThirdPartyCookies(webView, true);
-        // Tema oscuro de YouTube por defecto (si el usuario no eligió otro).
-        String ck = cm.getCookie("https://m.youtube.com");
-        if (ck == null || !ck.contains("PREF=")) {
-            cm.setCookie("https://m.youtube.com", "PREF=f6=400; domain=.youtube.com; path=/; max-age=31536000");
-        }
-
-        // Mantiene el proceso del reproductor con prioridad alta aunque la pantalla esté apagada.
-        webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
-        webView.addJavascriptInterface(new Bridge(false), "RedPlusBridge");
-
-        documentStartSupported = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
-        if (documentStartSupported) {
-            WebViewCompat.addDocumentStartJavaScript(webView, injectJs, Collections.singleton("*"));
-        }
-
-        webView.setWebViewClient(new Client());
-        webView.setWebChromeClient(new Chrome());
+        setContentView(R.layout.activity_main);
+        bindViews();
+        setupPlayer();
+        setupFeed();
+        setupSearch();
+        setupWatch();
+        addSplash();
 
         startPlaybackService();
         requestNotificationPermission();
         askBatteryOptimizationOnce();
+        setupInAppDns();
 
-        final Bundle saved = savedInstanceState;
-        // DNS de NextDNS sólo para esta app (sin VPN): el WebView sale por un proxy interno
-        // que resuelve los dominios con NextDNS. Cuando está listo, se carga YouTube.
-        setupInAppDns(() -> {
-            if (webView == null) return;
-            if (saved != null) webView.restoreState(saved);
-            else webView.loadUrl(urlFromIntent(getIntent()));
-        });
-    }
-
-    private void setupInAppDns(Runnable then) {
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
-            then.run();
-            return;
-        }
-        try {
-            if (proxy == null) proxy = new LocalProxy();
-            ProxyConfig cfg = new ProxyConfig.Builder()
-                    .addProxyRule("127.0.0.1:" + proxy.port())
-                    .build();
-            ProxyController.getInstance().setProxyOverride(cfg,
-                    new Handler(Looper.getMainLooper())::post, then);
-        } catch (Exception e) {
-            then.run();
-        }
+        selectChip(0);
+        handleIntent(getIntent());
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        String url = urlFromIntent(intent);
-        if (!HOME_URL.equals(url) || webView.getUrl() == null) webView.loadUrl(url);
-    }
-
-    @Override
-    protected void onSaveInstanceState(Bundle outState) {
-        super.onSaveInstanceState(outState);
-        webView.saveState(outState);
+        handleIntent(intent);
     }
 
     @Override
@@ -191,24 +190,13 @@ public class MainActivity extends Activity {
         applySettings();
     }
 
-    /** Aplica los ajustes guardados (llamado también desde la pantalla de Ajustes). */
-    void applySettings() {
-        adblock = prefs.getBoolean("adblock", true);
-        pushConfig();
-    }
-
-    void setSpeed(float speed) {
-        runJs("window.__redplusSpeed&&window.__redplusSpeed(" + speed + ")");
-    }
-
     @Override
     protected void onStart() {
         super.onStart();
-        allJs("window.__redplusSetBg&&window.__redplusSetBg(false)");
+        runJs("window.__redplusSetBg&&window.__redplusSetBg(false)");
     }
 
-    // IMPORTANTE: no llamamos webView.onPause()/pauseTimers() para que el audio siga
-    // sonando con la app en segundo plano o con la pantalla apagada.
+    // IMPORTANTE: no se llama web.onPause()/pauseTimers(): así el audio sigue con la pantalla apagada.
     @Override
     protected void onPause() {
         super.onPause();
@@ -218,43 +206,54 @@ public class MainActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
-        // Avisa al script que estamos en segundo plano: si algo pausa el video, se reanuda solo.
-        allJs("window.__redplusSetBg&&window.__redplusSetBg(true)");
+        runJs("window.__redplusSetBg&&window.__redplusSetBg(true)");
     }
 
     @Override
     protected void onDestroy() {
         if (instance == this) instance = null;
         stopService(new Intent(this, PlaybackService.class));
-        if (mini != null) {
-            mini.destroy();
-            mini = null;
-        }
-        if (webView != null) {
-            webView.destroy();
-            webView = null;
-        }
+        if (player != null) player.web.destroy();
+        net.shutdownNow();
         super.onDestroy();
     }
 
     @Override
     public void onBackPressed() {
-        if (customView != null) {
-            exitFullscreen();
-        } else if (webView.canGoBack()) {
-            webView.goBack();
+        if (searchLayer.getVisibility() == View.VISIBLE) {
+            closeSearch();
+        } else if (mode == Mode.FULLSCREEN) {
+            setMode(Mode.FULL, true);
+        } else if (mode == Mode.FULL) {
+            setMode(Mode.MINI, true);
+        } else if (currentQuery != null) {
+            selectChip(chipIndex);
         } else {
-            // Manda la app al fondo en vez de cerrarla, así la música sigue.
             moveTaskToBack(true);
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(@NonNull Configuration c) {
+        super.onConfigurationChanged(c);
+        // Girar el teléfono con un video abierto = pantalla completa, y al revés.
+        if (c.orientation == Configuration.ORIENTATION_LANDSCAPE && mode == Mode.FULL) {
+            setMode(Mode.FULLSCREEN, false);
+        } else if (c.orientation == Configuration.ORIENTATION_PORTRAIT && mode == Mode.FULLSCREEN
+                && getRequestedOrientation() != ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
+            setMode(Mode.FULL, false);
+        } else {
+            root.post(() -> layoutPlayer(false));
         }
     }
 
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        boolean wantPip = customView != null || ("pip".equals(prefs.getString("bg_mode", "audio")) && playing);
-        if (wantPip) {
+        boolean pip = "pip".equals(prefs.getString("bg_mode", "audio")) || mode == Mode.FULLSCREEN;
+        if (pip && playing && mode != Mode.NONE) {
             try {
+                modeBeforePip = mode;
                 enterPictureInPictureMode(new PictureInPictureParams.Builder()
                         .setAspectRatio(new Rational(16, 9)).build());
             } catch (Exception ignored) {
@@ -265,31 +264,636 @@ public class MainActivity extends Activity {
     @Override
     public void onPictureInPictureModeChanged(boolean inPip, Configuration newConfig) {
         super.onPictureInPictureModeChanged(inPip, newConfig);
-        if (customView == null) mainJs("window.__redplusPip&&window.__redplusPip(" + inPip + ")");
+        if (inPip) {
+            player.setMode(true, false);
+            root.post(() -> setRect(0, 0, root.getWidth(), root.getHeight()));
+        } else {
+            root.post(() -> setMode(modeBeforePip == Mode.NONE ? Mode.MINI : modeBeforePip, false));
+        }
     }
 
-    // ---------------- Control del reproductor ----------------
+    // =====================================================================
+    // Vistas
+    // =====================================================================
 
-    /** Ejecuta JS en el reproductor activo (el mini reproductor si está abierto). */
+    private int dp(float v) {
+        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+    }
+
+    private void bindViews() {
+        root = findViewById(R.id.root);
+        watchLayer = findViewById(R.id.watch_layer);
+        miniBar = findViewById(R.id.mini_bar);
+        searchLayer = findViewById(R.id.search_layer);
+        queryPill = findViewById(R.id.query_pill);
+        feedEmpty = findViewById(R.id.feed_empty);
+        miniTitle = findViewById(R.id.mini_title);
+        miniChannel = findViewById(R.id.mini_channel);
+        miniPlay = findViewById(R.id.mini_play);
+        btnBack = findViewById(R.id.btn_back);
+        brand = findViewById(R.id.brand);
+        appbarSpace = findViewById(R.id.appbar_space);
+        chipsScroll = findViewById(R.id.chips_scroll);
+        chipsBox = findViewById(R.id.chips);
+        feed = findViewById(R.id.feed);
+        watchList = findViewById(R.id.watch_list);
+        suggestions = findViewById(R.id.suggestions);
+        refresh = findViewById(R.id.refresh);
+        feedLoading = findViewById(R.id.feed_loading);
+        searchInput = findViewById(R.id.search_input);
+
+        findViewById(R.id.btn_search).setOnClickListener(v -> openSearch(currentQuery));
+        findViewById(R.id.btn_settings).setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+        queryPill.setOnClickListener(v -> openSearch(currentQuery));
+        btnBack.setOnClickListener(v -> selectChip(chipIndex));
+        feedEmpty.setOnClickListener(v -> reloadFeed());
+
+        miniBar.setOnClickListener(v -> setMode(Mode.FULL, true));
+        miniPlay.setOnClickListener(v -> togglePlay());
+        findViewById(R.id.mini_close).setOnClickListener(v -> closePlayer());
+
+        for (int i = 0; i < CHIPS.length; i++) {
+            final int idx = i;
+            TextView chip = new TextView(this);
+            chip.setText(CHIPS[i][0]);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            chip.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            chip.setTextColor(getColorStateList(R.color.chip_text));
+            chip.setBackgroundResource(R.drawable.bg_chip);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(12), 0, dp(12), 0);
+            chip.setOnClickListener(v -> selectChip(idx));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
+            lp.setMarginEnd(dp(8));
+            chipsBox.addView(chip, lp);
+        }
+    }
+
+    private void addSplash() {
+        FrameLayout f = new FrameLayout(this);
+        f.setBackgroundColor(0xFF0F0F0F);
+        f.setClickable(true);
+        LinearLayout center = new LinearLayout(this);
+        center.setOrientation(LinearLayout.VERTICAL);
+        center.setGravity(Gravity.CENTER);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.ic_launcher_foreground_small);
+        logo.setBackgroundResource(R.drawable.bg_logo);
+        logo.setElevation(dp(8));
+        center.addView(logo, new LinearLayout.LayoutParams(dp(96), dp(96)));
+        TextView name = new TextView(this);
+        name.setText("RedPlus");
+        name.setTextColor(0xFFF1F1F1);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30);
+        name.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nlp.topMargin = dp(18);
+        center.addView(name, nlp);
+        f.addView(center, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        TextView by = new TextView(this);
+        by.setText("Hecho por Zeus28");
+        by.setTextColor(0xFF9E9E9E);
+        by.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        by.setLetterSpacing(0.12f);
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        blp.bottomMargin = dp(48);
+        f.addView(by, blp);
+        logo.setScaleX(0.7f);
+        logo.setScaleY(0.7f);
+        logo.setAlpha(0f);
+        logo.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(450).start();
+        name.setAlpha(0f);
+        name.setTranslationY(dp(10));
+        name.animate().alpha(1f).translationY(0).setStartDelay(150).setDuration(450).start();
+        by.setAlpha(0f);
+        by.animate().alpha(1f).setStartDelay(350).setDuration(500).start();
+        splash = f;
+        f.setElevation(dp(30));
+        root.addView(f, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        ui.postDelayed(this::hideSplash, 3500);
+    }
+
+    private void hideSplash() {
+        if (splash == null) return;
+        final View s = splash;
+        splash = null;
+        s.animate().alpha(0f).setDuration(300).withEndAction(() -> root.removeView(s)).start();
+    }
+
+    // =====================================================================
+    // Inicio, categorías y resultados
+    // =====================================================================
+
+    private void setupFeed() {
+        feedAdapter = new VideoAdapter(false, new VideoAdapter.Listener() {
+            @Override public void onVideo(YouTubeApi.Video v) { openVideo(v); }
+            @Override public void onLoadMore() { loadMoreFeed(); }
+        });
+        feed.setLayoutManager(new LinearLayoutManager(this));
+        feed.setAdapter(feedAdapter);
+        refresh.setColorSchemeColors(0xFFE50914);
+        refresh.setProgressBackgroundColorSchemeColor(0xFF212121);
+        refresh.setOnRefreshListener(this::reloadFeed);
+    }
+
+    private void selectChip(int idx) {
+        chipIndex = idx;
+        currentQuery = null;
+        for (int i = 0; i < chipsBox.getChildCount(); i++) chipsBox.getChildAt(i).setSelected(i == idx);
+        showSearchBar(false);
+        String q = CHIPS[idx][1];
+        if (q.isEmpty()) loadFeed(null, true); else loadFeed(q, false);
+    }
+
+    private void showSearchBar(boolean results) {
+        btnBack.setVisibility(results ? View.VISIBLE : View.GONE);
+        brand.setVisibility(results ? View.GONE : View.VISIBLE);
+        queryPill.setVisibility(results ? View.VISIBLE : View.GONE);
+        appbarSpace.setVisibility(results ? View.GONE : View.VISIBLE);
+        chipsScroll.setVisibility(results ? View.GONE : View.VISIBLE);
+        if (results) queryPill.setText(currentQuery);
+    }
+
+    private void doSearch(String q) {
+        q = q.trim();
+        if (q.isEmpty()) return;
+        currentQuery = q;
+        showSearchBar(true);
+        closeSearch();
+        if (mode == Mode.FULL) setMode(Mode.MINI, true);
+        loadFeed(q, false);
+    }
+
+    private void reloadFeed() {
+        loadFeed(lastFeedQuery, lastFeedHome);
+    }
+
+    private void loadFeed(final String query, final boolean home) {
+        lastFeedQuery = query;
+        lastFeedHome = home;
+        final int gen = ++feedGen;
+        feedEmpty.setVisibility(View.GONE);
+        if (!refresh.isRefreshing()) {
+            feedAdapter.clear();
+            feedLoading.setVisibility(View.VISIBLE);
+        }
+        feed.scrollToPosition(0);
+        net.execute(() -> {
+            YouTubeApi.Page page = null;
+            String endpoint = "search";
+            Exception err = null;
+            try {
+                if (home) {
+                    page = YouTubeApi.home();
+                    endpoint = "browse";
+                    if (page.videos.size() < 4) {      // inicio vacío (sin cuenta): tendencias
+                        page = YouTubeApi.search(Locale.getDefault().getLanguage().equals("en") ? "trending" : "tendencias");
+                        endpoint = "search";
+                    }
+                } else {
+                    page = YouTubeApi.search(query);
+                }
+            } catch (Exception e) {
+                err = e;
+            }
+            final YouTubeApi.Page p = page;
+            final String ep = endpoint;
+            final boolean failed = err != null || p == null || p.videos.isEmpty();
+            ui.post(() -> {
+                if (gen != feedGen) return;
+                feedLoading.setVisibility(View.GONE);
+                refresh.setRefreshing(false);
+                hideSplash();
+                if (failed) {
+                    feedEmpty.setText(p != null && p.videos.isEmpty() && query != null
+                            ? "Sin resultados" : "No se pudo cargar\nToca para reintentar");
+                    feedEmpty.setVisibility(View.VISIBLE);
+                    return;
+                }
+                feedEndpoint = ep;
+                feedContinuation = p.continuation;
+                feedAdapter.set(p.videos, p.continuation != null);
+            });
+        });
+    }
+
+    private void loadMoreFeed() {
+        final String token = feedContinuation;
+        final String ep = feedEndpoint;
+        final int gen = feedGen;
+        if (token == null) { feedAdapter.loadMoreFailed(); return; }
+        net.execute(() -> {
+            YouTubeApi.Page p;
+            try {
+                p = YouTubeApi.more(ep, token);
+            } catch (Exception e) {
+                p = null;
+            }
+            final YouTubeApi.Page page = p;
+            ui.post(() -> {
+                if (gen != feedGen) return;
+                if (page == null || page.videos.isEmpty()) { feedAdapter.loadMoreFailed(); return; }
+                feedContinuation = page.continuation;
+                feedAdapter.add(page.videos, page.continuation != null);
+            });
+        });
+    }
+
+    // =====================================================================
+    // Buscador
+    // =====================================================================
+
+    private void setupSearch() {
+        suggestAdapter = new SuggestAdapter();
+        suggestions.setLayoutManager(new LinearLayoutManager(this));
+        suggestions.setAdapter(suggestAdapter);
+        findViewById(R.id.search_back).setOnClickListener(v -> closeSearch());
+        View clear = findViewById(R.id.search_clear);
+        clear.setOnClickListener(v -> searchInput.setText(""));
+        searchInput.setOnEditorActionListener((v, actionId, e) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                doSearch(searchInput.getText().toString());
+                return true;
+            }
+            return false;
+        });
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) {
+                clear.setVisibility(s.length() > 0 ? View.VISIBLE : View.GONE);
+                ui.removeCallbacks(suggestTask);
+                ui.postDelayed(suggestTask, 180);
+            }
+        });
+    }
+
+    private void openSearch(String text) {
+        if (mode == Mode.FULL || mode == Mode.FULLSCREEN) setMode(Mode.MINI, true);
+        searchLayer.setVisibility(View.VISIBLE);
+        searchLayer.setElevation(dp(20));
+        searchLayer.bringToFront();
+        searchLayer.setAlpha(0f);
+        searchLayer.animate().alpha(1f).setDuration(150).start();
+        searchInput.setText(text == null ? "" : text);
+        searchInput.setSelection(searchInput.getText().length());
+        searchInput.requestFocus();
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        searchInput.postDelayed(() -> imm.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT), 120);
+    }
+
+    private void closeSearch() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
+        searchLayer.setVisibility(View.GONE);
+    }
+
+    private void loadSuggestions() {
+        final String q = searchInput.getText().toString().trim();
+        if (q.isEmpty()) { suggestAdapter.set(Collections.emptyList()); return; }
+        net.execute(() -> {
+            List<String> list;
+            try {
+                list = YouTubeApi.suggestions(q);
+            } catch (Exception e) {
+                list = Collections.emptyList();
+            }
+            final List<String> l = list;
+            ui.post(() -> {
+                if (q.equals(searchInput.getText().toString().trim())) suggestAdapter.set(l);
+            });
+        });
+    }
+
+    private class SuggestAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+        private final List<String> items = new ArrayList<>();
+
+        void set(List<String> l) {
+            items.clear();
+            items.addAll(l);
+            notifyDataSetChanged();
+        }
+
+        @NonNull
+        @Override
+        public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup p, int t) {
+            return new RecyclerView.ViewHolder(LayoutInflater.from(p.getContext())
+                    .inflate(R.layout.item_suggestion, p, false)) {};
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull RecyclerView.ViewHolder h, int pos) {
+            String s = items.get(pos);
+            ((TextView) h.itemView.findViewById(R.id.s_text)).setText(s);
+            h.itemView.setOnClickListener(v -> doSearch(s));
+            h.itemView.findViewById(R.id.s_fill).setOnClickListener(v -> {
+                searchInput.setText(s + " ");
+                searchInput.setSelection(searchInput.getText().length());
+            });
+        }
+
+        @Override
+        public int getItemCount() { return items.size(); }
+    }
+
+    // =====================================================================
+    // Pantalla del video
+    // =====================================================================
+
+    private void setupWatch() {
+        watchAdapter = new VideoAdapter(true, new VideoAdapter.Listener() {
+            @Override public void onVideo(YouTubeApi.Video v) { openVideo(v); }
+            @Override public void onLoadMore() { /* los relacionados llegan de una vez */ }
+        });
+        watchAdapter.setHeader(new VideoAdapter.HeaderBinder() {
+            @Override
+            public View create(ViewGroup parent) {
+                return LayoutInflater.from(parent.getContext()).inflate(R.layout.item_watch_header, parent, false);
+            }
+
+            @Override
+            public void bind(View v) { bindHeader(v); }
+        });
+        watchList.setLayoutManager(new LinearLayoutManager(this));
+        watchList.setAdapter(watchAdapter);
+    }
+
+    private void bindHeader(View v) {
+        YouTubeApi.WatchInfo w = currentInfo;
+        YouTubeApi.Video c = currentVideo;
+        String title = w != null && !w.title.isEmpty() ? w.title : (c != null ? c.title : "");
+        final String channel = w != null && !w.channel.isEmpty() ? w.channel : (c != null ? c.channel : "");
+        StringBuilder meta = new StringBuilder();
+        String views = w != null && !w.views.isEmpty() ? w.views : (c != null ? c.views : "");
+        String date = w != null && !w.date.isEmpty() ? w.date : (c != null ? c.published : "");
+        meta.append(views);
+        if (!date.isEmpty()) meta.append(meta.length() > 0 ? " · " : "").append(date);
+        if (w != null && !w.description.isEmpty() && !descExpanded) meta.append("   ...más");
+        ((TextView) v.findViewById(R.id.w_title)).setText(title);
+        ((TextView) v.findViewById(R.id.w_meta)).setText(meta);
+        TextView desc = v.findViewById(R.id.w_desc);
+        desc.setText(w != null ? w.description : "");
+        desc.setVisibility(descExpanded && w != null && !w.description.isEmpty() ? View.VISIBLE : View.GONE);
+        v.findViewById(R.id.title_box).setOnClickListener(x -> {
+            descExpanded = !descExpanded;
+            watchAdapter.refreshHeader();
+        });
+        ((TextView) v.findViewById(R.id.w_channel)).setText(channel);
+        ((TextView) v.findViewById(R.id.w_subs)).setText(w != null ? w.subscribers : "");
+        ImageView av = v.findViewById(R.id.w_avatar);
+        String avatar = w != null && !w.avatar.isEmpty() ? w.avatar : (c != null ? c.avatar : "");
+        if (!avatar.isEmpty()) Glide.with(av).load(avatar).apply(RequestOptions.circleCropTransform()).into(av);
+        else av.setImageDrawable(null);
+        v.findViewById(R.id.channel_box).setOnClickListener(x -> { if (!channel.isEmpty()) doSearch(channel); });
+        v.findViewById(R.id.btn_share).setOnClickListener(x -> shareVideo());
+        TextView loop = v.findViewById(R.id.btn_loop);
+        boolean on = prefs.getBoolean("loop", false);
+        loop.setTextColor(on ? 0xFFE50914 : 0xFFF1F1F1);
+        loop.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(on ? 0xFFE50914 : 0xFFF1F1F1));
+        loop.setOnClickListener(x -> {
+            prefs.edit().putBoolean("loop", !prefs.getBoolean("loop", false)).apply();
+            applySettings();
+            watchAdapter.refreshHeader();
+        });
+        v.findViewById(R.id.btn_timer).setOnClickListener(x -> chooseTimer());
+    }
+
+    private void chooseTimer() {
+        final int[] mins = {0, 10, 15, 30, 45, 60, 90, 120};
+        String[] labels = new String[mins.length];
+        for (int i = 0; i < mins.length; i++) labels[i] = mins[i] == 0 ? "Desactivar" : mins[i] + " minutos";
+        new MaterialAlertDialogBuilder(new ContextThemeWrapper(this, R.style.Theme_RedPlus_Settings))
+                .setTitle("Pausar la reproducción después de")
+                .setItems(labels, (d, i) -> PlaybackService.setSleepTimer(this, mins[i]))
+                .show();
+    }
+
+    private void shareVideo() {
+        if (currentId.isEmpty()) return;
+        String title = currentInfo != null && !currentInfo.title.isEmpty() ? currentInfo.title
+                : (currentVideo != null ? currentVideo.title : "");
+        Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, (title.isEmpty() ? "" : title + "\n") + "https://youtu.be/" + currentId);
+        startActivity(Intent.createChooser(i, "Compartir"));
+    }
+
+    private void openVideo(YouTubeApi.Video v) {
+        openVideo(v, 0, false);
+    }
+
+    /** Abre un video. keepMode = no cambiar de pantalla (p. ej. autoplay desde el mini reproductor). */
+    private void openVideo(YouTubeApi.Video v, int startSec, boolean keepMode) {
+        currentVideo = v;
+        currentInfo = null;
+        descExpanded = false;
+        miniTitle.setText(v.title);
+        miniChannel.setText(v.channel);
+        loadPlayer(v.id, startSec);
+        loadWatchInfo(v.id);
+        watchList.scrollToPosition(0);
+        if (!keepMode || mode == Mode.NONE) setMode(Mode.FULL, true);
+    }
+
+    private void openVideoId(String id, int startSec) {
+        YouTubeApi.Video v = new YouTubeApi.Video();
+        v.id = id;
+        openVideo(v, startSec, false);
+    }
+
+    private void loadWatchInfo(final String id) {
+        watchAdapter.set(Collections.emptyList(), true);
+        net.execute(() -> {
+            YouTubeApi.WatchInfo w;
+            try {
+                w = YouTubeApi.watch(id);
+            } catch (Exception e) {
+                w = null;
+            }
+            final YouTubeApi.WatchInfo info = w;
+            ui.post(() -> {
+                if (!id.equals(currentId)) return;
+                if (info == null) { watchAdapter.loadMoreFailed(); return; }
+                currentInfo = info;
+                if (!info.title.isEmpty()) miniTitle.setText(info.title);
+                if (!info.channel.isEmpty()) miniChannel.setText(info.channel);
+                watchAdapter.set(info.related.videos, false);
+            });
+        });
+    }
+
+    // =====================================================================
+    // Reproductor: posiciones (completo / mini / pantalla completa)
+    // =====================================================================
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void setupPlayer() {
+        player = new PlayerView(this);
+        player.setVisibility(View.GONE);
+        player.setElevation(dp(10));
+        root.addView(player, new FrameLayout.LayoutParams(dp(10), dp(10), Gravity.TOP | Gravity.START));
+
+        WebView w = player.web;
+        WebSettings s = w.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setUserAgentString(s.getUserAgentString().replace("; wv", ""));
+        CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        cm.setAcceptThirdPartyCookies(w, true);
+        w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+        w.addJavascriptInterface(new Bridge(), "RedPlusBridge");
+        documentStartSupported = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
+        if (documentStartSupported) {
+            WebViewCompat.addDocumentStartJavaScript(w, "window.__redplusCfg=" + cfgJson() + ";" + injectJs,
+                    Collections.singleton("*"));
+        }
+        w.setWebViewClient(new PlayerClient());
+        w.setWebChromeClient(new WebChromeClient());
+
+        player.setListener(new PlayerView.Listener() {
+            @Override public void onMinimize() { setMode(Mode.MINI, true); }
+            @Override public void onExpand() { setMode(Mode.FULL, true); }
+            @Override public void onFullscreen() { setMode(mode == Mode.FULLSCREEN ? Mode.FULL : Mode.FULLSCREEN, true); }
+            @Override public void onTogglePlay() { togglePlay(); }
+            @Override public void onSeek(double sec) { seekTo(sec); }
+            @Override public void onSeekBy(int sec) { seek(sec); }
+        });
+    }
+
+    private void loadPlayer(final String id, final int startSec) {
+        currentId = id;
+        player.reset();
+        final String url = "https://m.youtube.com/watch?v=" + id + (startSec > 0 ? "&t=" + startSec + "s" : "");
+        Runnable r = () -> player.web.loadUrl(url);
+        if (proxyReady) r.run(); else pendingLoad = r;
+    }
+
+    private void closePlayer() {
+        pause();
+        currentId = "";
+        PlaybackService.updateState(this, false, "RedPlus", "Hecho por Zeus28", "", 0, 0);
+        player.web.loadUrl("about:blank");
+        setMode(Mode.NONE, true);
+    }
+
+    private void setMode(Mode m, boolean animate) {
+        Mode prev = mode;
+        mode = m;
+        player.setMode(m == Mode.MINI, m == Mode.FULLSCREEN);
+
+        // Orientación y barras del sistema
+        if (m == Mode.FULLSCREEN) {
+            if (getResources().getConfiguration().orientation != Configuration.ORIENTATION_LANDSCAPE) {
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+            }
+            setSystemBars(false);
+        } else {
+            if (prev == Mode.FULLSCREEN) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+            setSystemBars(true);
+        }
+
+        // Capas
+        boolean watch = m == Mode.FULL || m == Mode.FULLSCREEN;
+        if (watch && watchLayer.getVisibility() != View.VISIBLE) {
+            watchLayer.setVisibility(View.VISIBLE);
+            watchLayer.setTranslationY(animate ? root.getHeight() * 0.3f : 0);
+            watchLayer.setAlpha(animate ? 0f : 1f);
+            watchLayer.animate().translationY(0).alpha(1f).setDuration(animate ? 250 : 0)
+                    .setInterpolator(new DecelerateInterpolator()).start();
+        } else if (!watch && watchLayer.getVisibility() == View.VISIBLE) {
+            watchLayer.animate().translationY(root.getHeight() * 0.3f).alpha(0f).setDuration(animate ? 200 : 0)
+                    .withEndAction(() -> {
+                        if (mode != Mode.FULL && mode != Mode.FULLSCREEN) watchLayer.setVisibility(View.GONE);
+                    }).start();
+        }
+        miniBar.setVisibility(m == Mode.MINI ? View.VISIBLE : View.GONE);
+        feed.setPadding(0, 0, 0, m == Mode.MINI ? dp(64) : 0);
+        if (m == Mode.NONE) {
+            player.setVisibility(View.GONE);
+        } else {
+            player.setVisibility(View.VISIBLE);
+            player.bringToFront();
+            if (splash != null) splash.bringToFront();
+        }
+        root.post(() -> layoutPlayer(animate && prev != Mode.NONE && m != Mode.NONE));
+    }
+
+    private void layoutPlayer(boolean animate) {
+        int W = root.getWidth(), H = root.getHeight();
+        if (W == 0 || mode == Mode.NONE) return;
+        int x = 0, y = 0, w = W, h = W * 9 / 16;
+        if (mode == Mode.MINI) {
+            w = dp(114);
+            h = dp(64);
+            y = H - h;
+        } else if (mode == Mode.FULLSCREEN) {
+            h = H;
+        } else {
+            if (h > H * 0.45f) h = (int) (H * 0.45f);
+            watchList.setPadding(0, h, 0, 0);
+        }
+        if (!animate) {
+            if (anim != null) anim.cancel();
+            setRect(x, y, w, h);
+            return;
+        }
+        final FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) player.getLayoutParams();
+        final float x0 = player.getTranslationX(), y0 = player.getTranslationY();
+        final int w0 = lp.width, h0 = lp.height;
+        final int fx = x, fy = y, fw = w, fh = h;
+        if (anim != null) anim.cancel();
+        anim = ValueAnimator.ofFloat(0f, 1f);
+        anim.setDuration(240);
+        anim.setInterpolator(new DecelerateInterpolator());
+        anim.addUpdateListener(a -> {
+            float t = (float) a.getAnimatedValue();
+            setRect((int) (x0 + (fx - x0) * t), (int) (y0 + (fy - y0) * t),
+                    (int) (w0 + (fw - w0) * t), (int) (h0 + (fh - h0) * t));
+        });
+        anim.start();
+    }
+
+    private void setRect(int x, int y, int w, int h) {
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) player.getLayoutParams();
+        if (lp.width != w || lp.height != h) {
+            lp.width = w;
+            lp.height = h;
+            player.setLayoutParams(lp);
+        }
+        player.setTranslationX(x);
+        player.setTranslationY(y);
+    }
+
+    private void setSystemBars(boolean show) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController c = getWindow().getInsetsController();
+            if (c == null) return;
+            if (show) {
+                c.show(WindowInsets.Type.systemBars());
+            } else {
+                c.hide(WindowInsets.Type.systemBars());
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(show ? View.SYSTEM_UI_FLAG_VISIBLE
+                    : View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        }
+    }
+
+    // =====================================================================
+    // Control del reproductor (también desde la notificación)
+    // =====================================================================
+
     void runJs(final String js) {
-        runOnUiThread(() -> {
-            WebView w = mini != null ? mini : webView;
-            if (w != null) w.evaluateJavascript(js, null);
-        });
-    }
-
-    /** Ejecuta JS en la página principal. */
-    private void mainJs(final String js) {
-        runOnUiThread(() -> {
-            if (webView != null) webView.evaluateJavascript(js, null);
-        });
-    }
-
-    /** Ejecuta JS en ambas vistas (página principal y mini reproductor). */
-    private void allJs(final String js) {
-        runOnUiThread(() -> {
-            if (webView != null) webView.evaluateJavascript(js, null);
-            if (mini != null) mini.evaluateJavascript(js, null);
+        ui.post(() -> {
+            if (player != null) player.web.evaluateJavascript(js, null);
         });
     }
 
@@ -305,438 +909,96 @@ public class MainActivity extends Activity {
         runJs("window.__redplusSeekTo&&window.__redplusSeekTo(" + String.format(Locale.US, "%.2f", seconds) + ")");
     }
 
+    void setSpeed(float speed) { runJs("window.__redplusSpeed&&window.__redplusSpeed(" + speed + ")"); }
+
     void closeApp() {
-        runOnUiThread(() -> {
+        ui.post(() -> {
             pause();
             finishAndRemoveTask();
         });
     }
 
-    private String configJs(boolean forMini) {
-        return String.format(Locale.US,
-                "window.__redplusCfg={adblock:%b,sponsorblock:%b,loop:%b,speed:%s,mini:%b,miniplayer:%b};" +
-                        "window.__redplusSetCfg&&window.__redplusSetCfg(window.__redplusCfg);",
-                prefs.getBoolean("adblock", true), prefs.getBoolean("sponsorblock", true),
-                prefs.getBoolean("loop", false), Float.toString(prefs.getFloat("speed", 1f)),
-                forMini, prefs.getBoolean("miniplayer", true));
+    /** Aplica los ajustes guardados (también llamado desde la pantalla de Ajustes). */
+    void applySettings() {
+        runJs("window.__redplusSetCfg&&window.__redplusSetCfg(" + cfgJson() + ")");
     }
 
-    private void pushConfig() {
-        mainJs(configJs(false));
-        if (mini != null) {
-            final String js = configJs(true);
-            runOnUiThread(() -> { if (mini != null) mini.evaluateJavascript(js, null); });
-        }
+    private String cfgJson() {
+        return String.format(Locale.US, "{adblock:%b,sponsorblock:%b,loop:%b,speed:%s,player:true}",
+                prefs.getBoolean("adblock", true), prefs.getBoolean("sponsorblock", true),
+                prefs.getBoolean("loop", false), Float.toString(prefs.getFloat("speed", 1f)));
     }
 
     private class Bridge {
-        private final boolean isMini;
-
-        Bridge(boolean isMini) { this.isMini = isMini; }
-
         @JavascriptInterface
         public void onState(boolean isPlaying, String title, String author, String id, long durationMs, long positionMs) {
-            if (isMini) {
-                runOnUiThread(() -> {
-                    if (mini == null) return;
-                    miniPlaying = isPlaying;
-                    miniPlay.setImageResource(isPlaying ? R.drawable.ic_pause : R.drawable.ic_play);
-                    if (title != null && !title.isEmpty()) miniTitle.setText(title);
-                });
-            } else if (isPlaying && id != null && !id.isEmpty() && mini != null) {
-                // Se abrió otro video en la página: el mini reproductor se cierra.
-                runOnUiThread(MainActivity.this::closeMini);
-            }
             playing = isPlaying;
-            videoId = id == null ? "" : id;
-            videoTitle = title == null ? "" : title;
-            PlaybackService.updateState(MainActivity.this, isPlaying, title, author, videoId, durationMs, positionMs);
+            ui.post(() -> {
+                miniPlay.setImageResource(isPlaying ? R.drawable.ic_pause : R.drawable.ic_play);
+                // YouTube pasó solo a otro video: actualizamos la información.
+                if (id != null && id.length() == 11 && !id.equals(currentId) && !currentId.isEmpty()) {
+                    currentId = id;
+                    YouTubeApi.Video v = new YouTubeApi.Video();
+                    v.id = id;
+                    v.title = title == null ? "" : title;
+                    currentVideo = v;
+                    currentInfo = null;
+                    miniTitle.setText(v.title);
+                    loadWatchInfo(id);
+                }
+            });
+            String t = currentInfo != null && !currentInfo.title.isEmpty() ? currentInfo.title
+                    : (currentVideo != null && !currentVideo.title.isEmpty() ? currentVideo.title : title);
+            String a = currentInfo != null && !currentInfo.channel.isEmpty() ? currentInfo.channel
+                    : (currentVideo != null && !currentVideo.channel.isEmpty() ? currentVideo.channel : author);
+            PlaybackService.updateState(MainActivity.this, isPlaying, t, a, id, durationMs, positionMs);
         }
 
-        /** La página principal salió de un video que se estaba reproduciendo. */
         @JavascriptInterface
-        public void onLeaveWatch(String id, double position, String title) {
-            if (isMini || id == null || id.isEmpty()) return;
-            if (!prefs.getBoolean("miniplayer", true)) return;
-            runOnUiThread(() -> openMini(id, position, title));
+        public void onTick(long posMs, long durMs, boolean isPlaying, boolean buffering) {
+            ui.post(() -> player.onTick(posMs, durMs, isPlaying, buffering));
+        }
+
+        @JavascriptInterface
+        public void onEnded(String id) {
+            ui.post(() -> {
+                long now = System.currentTimeMillis();
+                if (now - lastEndedAt < 3000 || id == null || !id.equals(currentId)) return;
+                lastEndedAt = now;
+                if (!prefs.getBoolean("autoplay", true) || prefs.getBoolean("loop", false)) return;
+                List<YouTubeApi.Video> rel = watchAdapter.items();
+                if (!rel.isEmpty()) openVideo(rel.get(0), 0, true);
+            });
         }
     }
 
-    // ---------------- Mini reproductor ----------------
-
-    private RedWebView mini;
-    private FrameLayout miniCard;
-    private TextView miniTitle;
-    private ImageView miniPlay;
-    private String miniId = "";
-    private boolean miniPlaying;
-
-    @SuppressLint({"SetJavaScriptEnabled", "ClickableViewAccessibility"})
-    private void openMini(String id, double position, String title) {
-        if (mini != null && id.equals(miniId)) return;
-        closeMini();
-        // Pausa el video de la página principal para que no suenen dos a la vez.
-        mainJs("window.__redplusPause&&window.__redplusPause()");
-
-        miniId = id;
-        int w = Math.min(root.getWidth(), root.getHeight()) * 56 / 100;
-        if (w <= 0) w = dp(220);
-        int vh = w * 9 / 16;
-        int barH = dp(44);
-
-        miniCard = new FrameLayout(this);
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(0xFF212121);
-        cardBg.setCornerRadius(dp(12));
-        miniCard.setBackground(cardBg);
-        miniCard.setClipToOutline(true);
-        miniCard.setElevation(dp(12));
-
-        mini = new RedWebView(this);
-        mini.setBackgroundColor(Color.BLACK);
-        WebSettings ms = mini.getSettings();
-        ms.setJavaScriptEnabled(true);
-        ms.setDomStorageEnabled(true);
-        ms.setMediaPlaybackRequiresUserGesture(false);
-        ms.setUserAgentString(webView.getSettings().getUserAgentString());
-        CookieManager.getInstance().setAcceptThirdPartyCookies(mini, true);
-        mini.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
-        mini.addJavascriptInterface(new Bridge(true), "RedPlusBridge");
-        final String cfg = configJs(true);
-        if (documentStartSupported) {
-            WebViewCompat.addDocumentStartJavaScript(mini, cfg + injectJs, Collections.singleton("*"));
+    private class PlayerClient extends WebViewClient {
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            if (prefs.getBoolean("adblock", true) && isBlocked(request.getUrl())) {
+                return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+            }
+            return super.shouldInterceptRequest(view, request);
         }
-        mini.setWebViewClient(new WebViewClient() {
-            @Override
-            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                if (adblock && isBlocked(request.getUrl())) {
-                    return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
-                }
-                return super.shouldInterceptRequest(view, request);
-            }
 
-            @Override
-            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                return !isYouTubeOrGoogle(request.getUrl().getHost());
-            }
-
-            @Override
-            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
-                view.evaluateJavascript(cfg, null);
-                if (!documentStartSupported) view.evaluateJavascript(injectJs, null);
-            }
-
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                view.evaluateJavascript(cfg + injectJs, null);
-            }
-        });
-        miniCard.addView(mini, new FrameLayout.LayoutParams(w, vh, Gravity.TOP));
-
-        // Capa transparente encima del video: tocar = ampliar, arrastrar = mover.
-        View touch = new View(this);
-        miniCard.addView(touch, new FrameLayout.LayoutParams(w, vh, Gravity.TOP));
-
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(12), 0, dp(4), 0);
-        miniTitle = new TextView(this);
-        miniTitle.setText(title == null ? "" : title);
-        miniTitle.setTextColor(0xFFF1F1F1);
-        miniTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        miniTitle.setSingleLine(true);
-        miniTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        bar.addView(miniTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        miniPlay = miniButton(R.drawable.ic_pause);
-        miniPlay.setOnClickListener(v -> runJs("window.__redplusToggle&&window.__redplusToggle()"));
-        bar.addView(miniPlay, new LinearLayout.LayoutParams(dp(40), dp(40)));
-        ImageView close = miniButton(R.drawable.ic_close);
-        close.setOnClickListener(v -> closeMini());
-        bar.addView(close, new LinearLayout.LayoutParams(dp(40), dp(40)));
-        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(w, barH, Gravity.TOP);
-        blp.topMargin = vh;
-        miniCard.addView(bar, blp);
-
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w, vh + barH, Gravity.BOTTOM | Gravity.END);
-        lp.setMargins(0, 0, dp(10), dp(72));
-        root.addView(miniCard, lp);
-        if (splash != null) splash.bringToFront();
-
-        touch.setOnTouchListener(new View.OnTouchListener() {
-            float dx, dy, sx, sy;
-            boolean moved;
-
-            @Override
-            public boolean onTouch(View v, android.view.MotionEvent e) {
-                switch (e.getActionMasked()) {
-                    case android.view.MotionEvent.ACTION_DOWN:
-                        dx = miniCard.getX() - e.getRawX();
-                        dy = miniCard.getY() - e.getRawY();
-                        sx = e.getRawX();
-                        sy = e.getRawY();
-                        moved = false;
-                        return true;
-                    case android.view.MotionEvent.ACTION_MOVE:
-                        if (Math.abs(e.getRawX() - sx) > dp(8) || Math.abs(e.getRawY() - sy) > dp(8)) moved = true;
-                        if (moved) {
-                            miniCard.setX(Math.max(0, Math.min(root.getWidth() - miniCard.getWidth(), e.getRawX() + dx)));
-                            miniCard.setY(Math.max(0, Math.min(root.getHeight() - miniCard.getHeight(), e.getRawY() + dy)));
-                        }
-                        return true;
-                    case android.view.MotionEvent.ACTION_UP:
-                        if (!moved) expandMini();
-                        return true;
-                }
-                return false;
-            }
-        });
-
-        miniCard.setAlpha(0f);
-        miniCard.setScaleX(0.85f);
-        miniCard.setScaleY(0.85f);
-        miniCard.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).start();
-
-        int t = (int) Math.max(0, Math.floor(position));
-        mini.loadUrl("https://m.youtube.com/watch?v=" + id + (t > 0 ? "&t=" + t + "s" : ""));
-    }
-
-    private ImageView miniButton(int icon) {
-        ImageView b = new ImageView(this);
-        b.setImageResource(icon);
-        b.setPadding(dp(8), dp(8), dp(8), dp(8));
-        android.util.TypedValue tv = new android.util.TypedValue();
-        getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true);
-        b.setBackgroundResource(tv.resourceId);
-        return b;
-    }
-
-    /** Toca el mini reproductor: el video vuelve a la pantalla grande en el mismo segundo. */
-    private void expandMini() {
-        if (mini == null) return;
-        final String id = miniId;
-        mini.evaluateJavascript("(function(){var v=document.querySelector('video');return v?v.currentTime:0})()", r -> {
-            double pos = 0;
-            try { pos = Double.parseDouble(r); } catch (Exception ignored) { }
-            closeMini();
-            int t = (int) Math.max(0, Math.floor(pos));
-            webView.loadUrl("https://m.youtube.com/watch?v=" + id + (t > 0 ? "&t=" + t + "s" : ""));
-        });
-    }
-
-    void closeMini() {
-        if (mini == null) return;
-        final FrameLayout card = miniCard;
-        final RedWebView w = mini;
-        mini = null;
-        miniCard = null;
-        miniId = "";
-        miniPlaying = false;
-        w.evaluateJavascript("window.__redplusPause&&window.__redplusPause()", null);
-        card.animate().alpha(0f).scaleX(0.85f).scaleY(0.85f).setDuration(180).withEndAction(() -> {
-            root.removeView(card);
-            w.destroy();
-        }).start();
-    }
-
-    // ---------------- Interfaz ----------------
-
-    private int dp(float v) {
-        return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
-    }
-
-    private void buildUi() {
-        int bg = 0xFF0F0F0F;
-        root = new FrameLayout(this);
-        root.setBackgroundColor(bg);
-
-        webView = new RedWebView(this);
-        webView.setBackgroundColor(bg);
-        swipe = new SwipeRefreshLayout(this);
-        swipe.setColorSchemeColors(0xFFE50914);
-        swipe.setProgressBackgroundColorSchemeColor(0xFF212121);
-        swipe.setDistanceToTriggerSync(dp(140));
-        swipe.setOnChildScrollUpCallback((parent, child) -> webView.getScrollY() > 0);
-        swipe.setOnRefreshListener(() -> {
-            webView.reload();
-            swipe.postDelayed(() -> swipe.setRefreshing(false), 1200);
-        });
-        swipe.addView(webView, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        root.addView(swipe, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        // Barra de carga fina y roja arriba.
-        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        progress.setMax(100);
-        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFFE50914));
-        progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x00000000));
-        root.addView(progress, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3), Gravity.TOP));
-
-        offline = buildOfflineView();
-        offline.setVisibility(View.GONE);
-        root.addView(offline, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        splash = buildSplash();
-        root.addView(splash, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        root.postDelayed(this::hideSplash, 4000);
-
-        setContentView(root);
-    }
-
-    private View buildSplash() {
-        FrameLayout f = new FrameLayout(this);
-        f.setBackgroundColor(0xFF0F0F0F);
-        f.setClickable(true);
-
-        LinearLayout center = new LinearLayout(this);
-        center.setOrientation(LinearLayout.VERTICAL);
-        center.setGravity(Gravity.CENTER);
-        ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.ic_launcher_foreground_small);
-        logo.setBackgroundResource(R.drawable.bg_logo);
-        logo.setElevation(dp(8));
-        center.addView(logo, new LinearLayout.LayoutParams(dp(96), dp(96)));
-        TextView name = new TextView(this);
-        name.setText("RedPlus");
-        name.setTextColor(0xFFF1F1F1);
-        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30);
-        name.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        name.setLetterSpacing(-0.02f);
-        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        nlp.topMargin = dp(18);
-        center.addView(name, nlp);
-        f.addView(center, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        TextView by = new TextView(this);
-        by.setText("Hecho por Zeus28");
-        by.setTextColor(0xFF9E9E9E);
-        by.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        by.setLetterSpacing(0.12f);
-        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        blp.bottomMargin = dp(48);
-        f.addView(by, blp);
-
-        logo.setScaleX(0.7f);
-        logo.setScaleY(0.7f);
-        logo.setAlpha(0f);
-        logo.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(450).start();
-        name.setAlpha(0f);
-        name.setTranslationY(dp(10));
-        name.animate().alpha(1f).translationY(0).setStartDelay(150).setDuration(450).start();
-        by.setAlpha(0f);
-        by.animate().alpha(1f).setStartDelay(350).setDuration(500).start();
-        return f;
-    }
-
-    private void hideSplash() {
-        if (splashGone || splash == null) return;
-        splashGone = true;
-        splash.animate().alpha(0f).setDuration(350).withEndAction(() -> {
-            root.removeView(splash);
-            splash = null;
-        }).start();
-    }
-
-    private View buildOfflineView() {
-        LinearLayout l = new LinearLayout(this);
-        l.setOrientation(LinearLayout.VERTICAL);
-        l.setGravity(Gravity.CENTER);
-        l.setBackgroundColor(0xFF0F0F0F);
-        l.setClickable(true);
-        ImageView ic = new ImageView(this);
-        ic.setImageResource(R.drawable.ic_wifi_off);
-        ic.setImageTintList(android.content.res.ColorStateList.valueOf(0xFF717171));
-        l.addView(ic, new LinearLayout.LayoutParams(dp(72), dp(72)));
-        TextView t = new TextView(this);
-        t.setText("Sin conexión");
-        t.setTextColor(0xFFF1F1F1);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tlp.topMargin = dp(20);
-        l.addView(t, tlp);
-        TextView sub = new TextView(this);
-        sub.setText("Revisa tu conexión a internet");
-        sub.setTextColor(0xFFAAAAAA);
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = dp(6);
-        l.addView(sub, slp);
-        TextView btn = new TextView(this);
-        btn.setText("Reintentar");
-        btn.setTextColor(0xFF0F0F0F);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        btn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        btn.setGravity(Gravity.CENTER);
-        btn.setPadding(dp(24), dp(10), dp(24), dp(10));
-        GradientDrawable b = new GradientDrawable();
-        b.setColor(0xFFF1F1F1);
-        b.setCornerRadius(dp(20));
-        btn.setBackground(b);
-        btn.setOnClickListener(v -> {
-            offline.setVisibility(View.GONE);
-            webView.reload();
-        });
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blp.topMargin = dp(24);
-        l.addView(btn, blp);
-        return l;
-    }
-
-    // ---------------- Servicios ----------------
-
-    private void startPlaybackService() {
-        Intent i = new Intent(this, PlaybackService.class);
-        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
-        else startService(i);
-    }
-
-    private void requestNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            String host = request.getUrl().getHost();
+            // Dentro del reproductor sólo se permiten páginas de YouTube / Google.
+            return host == null || !(host.endsWith("youtube.com") || host.endsWith("google.com"));
         }
-    }
 
-    private void askBatteryOptimizationOnce() {
-        if (prefs.getBoolean("asked_battery", false)) return;
-        prefs.edit().putBoolean("asked_battery", true).apply();
-        openBatterySettings();
-    }
-
-    @SuppressLint("BatteryLife")
-    private void openBatterySettings() {
-        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
-        try {
-            if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
-                startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                        Uri.parse("package:" + getPackageName())));
-            } else {
-                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.parse("package:" + getPackageName())));
-            }
-        } catch (Exception ignored) {
+        @Override
+        public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+            view.evaluateJavascript("window.__redplusCfg=" + cfgJson() + ";", null);
+            if (!documentStartSupported) view.evaluateJavascript(injectJs, null);
         }
-    }
 
-    // ---------------- WebView ----------------
-
-    private static boolean isYouTubeOrGoogle(String host) {
-        if (host == null) return false;
-        return host.endsWith("youtube.com") || host.endsWith("youtu.be")
-                || host.endsWith("google.com") || host.endsWith("gstatic.com")
-                || host.endsWith("googleusercontent.com") || host.endsWith("ytimg.com")
-                || host.endsWith("youtube-nocookie.com") || host.contains("google.");
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            view.evaluateJavascript("window.__redplusCfg=" + cfgJson() + ";" + injectJs, null);
+            applySettings();
+        }
     }
 
     private static boolean isBlocked(Uri uri) {
@@ -754,153 +1016,89 @@ public class MainActivity extends Activity {
         return false;
     }
 
-    private class Client extends WebViewClient {
-        @Override
-        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-            if (adblock && isBlocked(request.getUrl())) {
-                return new WebResourceResponse("text/plain", "utf-8",
-                        new ByteArrayInputStream(new byte[0]));
-            }
-            return super.shouldInterceptRequest(view, request);
-        }
-
-        @Override
-        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-            Uri uri = request.getUrl();
-            String scheme = uri.getScheme();
-            if ("http".equals(scheme) || "https".equals(scheme)) {
-                if (isYouTubeOrGoogle(uri.getHost())) return false;
-                openExternal(uri);
-                return true;
-            }
-            // intent://, vnd.youtube:// etc. -> se ignoran para quedarnos en RedPlus
-            return true;
-        }
-
-        @Override
-        public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
-            super.onPageStarted(view, url, favicon);
-            pushConfig();
-            if (!documentStartSupported) view.evaluateJavascript(injectJs, null);
-        }
-
-        @Override
-        public void onPageFinished(WebView view, String url) {
-            super.onPageFinished(view, url);
-            // Respaldo: el script se protege contra doble inyección.
-            view.evaluateJavascript(injectJs, null);
-            pushConfig();
-            hideSplash();
-            swipe.setRefreshing(false);
-        }
-
-        @Override
-        public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
-            super.doUpdateVisitedHistory(view, url, isReload);
-            // Deslizar para recargar sólo en listas (no mientras se ve un video o en Shorts).
-            swipe.setEnabled(url != null && !url.contains("/watch") && !url.contains("/shorts"));
-        }
-
-        @Override
-        public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
-            super.onReceivedError(view, request, error);
-            if (request.isForMainFrame()) {
-                offline.setVisibility(View.VISIBLE);
-                hideSplash();
-            }
-        }
-    }
-
-    private class Chrome extends WebChromeClient {
-        @Override
-        public void onProgressChanged(WebView view, int p) {
-            progress.setProgress(p);
-            progress.setVisibility(p >= 100 ? View.GONE : View.VISIBLE);
-        }
-
-        @Override
-        public void onShowCustomView(View view, CustomViewCallback callback) {
-            if (customView != null) {
-                callback.onCustomViewHidden();
-                return;
-            }
-            customView = view;
-            customViewCallback = callback;
-            root.addView(view, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            swipe.setVisibility(View.GONE);
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-            setFullscreenBars(true);
-        }
-
-        @Override
-        public void onHideCustomView() {
-            exitFullscreen();
-        }
-    }
-
-    private void exitFullscreen() {
-        if (customView == null) return;
-        root.removeView(customView);
-        customView = null;
-        swipe.setVisibility(View.VISIBLE);
-        if (customViewCallback != null) customViewCallback.onCustomViewHidden();
-        customViewCallback = null;
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
-        setFullscreenBars(false);
-    }
-
-    private void setFullscreenBars(boolean on) {
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowInsetsController c = getWindow().getInsetsController();
-            if (c == null) return;
-            if (on) {
-                c.hide(WindowInsets.Type.systemBars());
-                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-            } else {
-                c.show(WindowInsets.Type.systemBars());
-            }
-        } else {
-            getWindow().getDecorView().setSystemUiVisibility(on
-                    ? View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                    : View.SYSTEM_UI_FLAG_VISIBLE);
-        }
-    }
-
-    // ---------------- Utilidades ----------------
-
-    private void openExternal(Uri uri) {
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW, uri));
-        } catch (ActivityNotFoundException ignored) {
-        }
-    }
+    // =====================================================================
+    // Intents (enlaces de YouTube compartidos, atajos)
+    // =====================================================================
 
     private static final Pattern URL_IN_TEXT = Pattern.compile("https?://\\S+");
+    private static final Pattern VIDEO_ID = Pattern.compile(
+            "(?:v=|youtu\\.be/|/shorts/|/live/|/embed/)([\\w-]{11})");
 
-    private String urlFromIntent(Intent intent) {
-        if (intent == null) return HOME_URL;
-        String url = null;
+    private void handleIntent(Intent intent) {
+        if (intent == null) return;
+        if (ACTION_SEARCH.equals(intent.getAction())) {
+            root.post(() -> openSearch(null));
+            return;
+        }
+        String text = null;
         if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
-            url = intent.getData().toString();
+            text = intent.getData().toString();
         } else if (Intent.ACTION_SEND.equals(intent.getAction())) {
-            String text = intent.getStringExtra(Intent.EXTRA_TEXT);
-            if (text != null) {
-                Matcher m = URL_IN_TEXT.matcher(text);
-                if (m.find()) url = m.group();
+            text = intent.getStringExtra(Intent.EXTRA_TEXT);
+        }
+        if (text == null) return;
+        Matcher m = VIDEO_ID.matcher(text);
+        if (m.find()) {
+            int t = 0;
+            Matcher tm = Pattern.compile("[?&]t=(\\d+)").matcher(text);
+            if (tm.find()) t = Integer.parseInt(tm.group(1));
+            final String id = m.group(1);
+            final int start = t;
+            root.post(() -> openVideoId(id, start));
+        } else if (!URL_IN_TEXT.matcher(text).find()) {
+            final String q = text;
+            root.post(() -> doSearch(q));
+        }
+    }
+
+    // =====================================================================
+    // Servicios / sistema
+    // =====================================================================
+
+    private void setupInAppDns() {
+        Runnable ready = () -> {
+            proxyReady = true;
+            if (pendingLoad != null) {
+                pendingLoad.run();
+                pendingLoad = null;
             }
+        };
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            ready.run();
+            return;
         }
-        if (url == null) return HOME_URL;
-        Uri u = Uri.parse(url);
-        if (!isYouTubeOrGoogle(u.getHost())) return HOME_URL;
-        // youtu.be/ID -> m.youtube.com/watch?v=ID
-        if ("youtu.be".equals(u.getHost()) && u.getLastPathSegment() != null) {
-            return "https://m.youtube.com/watch?v=" + u.getLastPathSegment();
+        try {
+            if (proxy == null) proxy = new LocalProxy();
+            ProxyConfig cfg = new ProxyConfig.Builder().addProxyRule("127.0.0.1:" + proxy.port()).build();
+            ProxyController.getInstance().setProxyOverride(cfg, ui::post, ready);
+        } catch (Exception e) {
+            ready.run();
         }
-        return url.replace("http://", "https://")
-                .replace("://www.youtube.com", "://m.youtube.com")
-                .replace("://youtube.com", "://m.youtube.com");
+    }
+
+    private void startPlaybackService() {
+        startForegroundService(new Intent(this, PlaybackService.class));
+    }
+
+    private void requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+        }
+    }
+
+    @SuppressLint("BatteryLife")
+    private void askBatteryOptimizationOnce() {
+        if (prefs.getBoolean("asked_battery", false)) return;
+        prefs.edit().putBoolean("asked_battery", true).apply();
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        try {
+            if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:" + getPackageName())));
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private String readAsset(String name) {

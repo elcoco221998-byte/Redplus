@@ -124,7 +124,7 @@
     return a ? a.textContent.trim() : '';
   }
   function report(v) {
-    if (!videoId() && !on('mini', false)) return; // ignora vistas previas del inicio
+    if (!videoId()) return; // ignora vistas previas
     try {
       var b = bridge();
       if (b) b.onState(!v.paused, title(), author(), videoId(),
@@ -143,7 +143,7 @@
     });
     // Si el sistema pausa el video estando en segundo plano (y no fue el usuario), lo reanudamos.
     v.addEventListener('pause', function () {
-      if (window.__redplusBg && !window.__redplusUserPaused && !v.ended && (videoId() || on('mini', false))) {
+      if (window.__redplusBg && !window.__redplusUserPaused && !v.ended && videoId()) {
         setTimeout(function () { if (v.paused && !window.__redplusUserPaused) v.play().catch(function () {}); }, 400);
       }
     });
@@ -201,37 +201,63 @@
   }
 
   /* ---------- Bucle principal ---------- */
-  /* ---------- 7. Mini reproductor ---------- */
-  var lastHref = location.href, lastId = '', lastPos = 0, lastPlayAt = 0, lastTitle = '';
-  var miniStarted = false;
-  function miniTick(v) {
-    if (on('mini', false)) {
-      // Dentro de la ventanita: sólo el video, ocupando todo, y que arranque solo.
-      document.documentElement.classList.add('redplus-pip');
-      if (v && !miniStarted && v.readyState >= 2) {
-        miniStarted = true;
-        if (v.paused) v.play().catch(function () {});
-      }
-      return;
+  /* ---------- 7. Modo reproductor nativo: sólo se ve la imagen del video ---------- */
+  var PLAYER_CSS =
+    'html.redplus-player,html.redplus-player body{background:#000!important;overflow:hidden!important}' +
+    'html.redplus-player body{visibility:hidden!important}' +
+    'html.redplus-player video{visibility:visible!important;position:fixed!important;top:0!important;left:0!important;' +
+    'width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;' +
+    'z-index:2147483647!important;object-fit:contain!important;background:#000!important;transform:none!important;' +
+    'margin:0!important}';
+  var fixedFor = null, started = false, lastTick = 0, endedFor = '';
+  function playerTick(v) {
+    var root = document.head || document.documentElement;
+    if (root && !document.getElementById('redplus-player-css')) {
+      var st = document.createElement('style'); st.id = 'redplus-player-css'; st.textContent = PLAYER_CSS; root.appendChild(st);
     }
-    var id = videoId();
-    if (v && id && !v.paused && !isAd()) {
-      lastId = id; lastPos = v.currentTime; lastPlayAt = Date.now(); lastTitle = title();
-    }
-    if (location.href !== lastHref) {
-      lastHref = location.href;
-      // Salimos de un video que estaba sonando hace un momento y no entramos a otro.
-      if (!id && lastId && Date.now() - lastPlayAt < 2500 && on('miniplayer', true)) {
-        try { bridge() && bridge().onLeaveWatch(lastId, lastPos, lastTitle); } catch (e) {}
-        lastId = '';
+    document.documentElement.classList.add('redplus-player');
+    if (!v) return;
+    if (fixedFor !== v) {
+      // Quita transformaciones de los contenedores para que el video ocupe toda la vista.
+      fixedFor = v; started = false;
+      for (var el = v.parentElement; el && el !== document.documentElement; el = el.parentElement) {
+        try {
+          el.style.setProperty('transform', 'none', 'important');
+          el.style.setProperty('contain', 'none', 'important');
+          el.style.setProperty('filter', 'none', 'important');
+          el.style.setProperty('will-change', 'auto', 'important');
+          el.style.setProperty('perspective', 'none', 'important');
+        } catch (e) {}
       }
+      v.addEventListener('ended', function () {
+        var id = videoId();
+        if (endedFor === id) return;
+        endedFor = id;
+        try { bridge() && bridge().onEnded(id); } catch (e) {}
+      });
+      v.addEventListener('play', function () { endedFor = ''; });
+    }
+    // Arranca solo (salvo que el usuario haya pausado).
+    if (!started && v.readyState >= 2 && !isAd()) {
+      started = true;
+      if (v.paused && !window.__redplusUserPaused) v.play().catch(function () {});
+    }
+    var now = Date.now();
+    if (now - lastTick > 450) {
+      lastTick = now;
+      try {
+        var b = bridge();
+        if (b && !isAd()) b.onTick(Math.floor(v.currentTime * 1000),
+          Math.floor((isFinite(v.duration) ? v.duration : 0) * 1000),
+          !v.paused, !v.paused && v.readyState < 3);
+      } catch (e) {}
     }
   }
 
   function tick() {
     addCss();
     var v = document.querySelector('video');
-    miniTick(v);
+    if (on('player', false)) playerTick(v);
     if (!v) return;
     hookVideo(v);
     skipAds(v);

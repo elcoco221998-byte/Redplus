@@ -8,12 +8,11 @@
             android:targetPackage="com.redplus.app"
             android:targetClass="com.redplus.app.SettingsActivity" />
     </shortcut>
-    <shortcut android:shortcutId="music" android:enabled="true"
-        android:icon="@drawable/ic_shortcut_music"
-        android:shortcutShortLabel="@string/sc_music"
-        android:shortcutLongLabel="@string/sc_music">
-        <intent android:action="android.intent.action.VIEW"
-            android:data="https://music.youtube.com/"
+    <shortcut android:shortcutId="search" android:enabled="true"
+        android:icon="@drawable/ic_shortcut_search"
+        android:shortcutShortLabel="@string/sc_search"
+        android:shortcutLongLabel="@string/sc_search">
+        <intent android:action="com.redplus.app.OPEN_SEARCH"
             android:targetPackage="com.redplus.app"
             android:targetClass="com.redplus.app.MainActivity" />
     </shortcut>
