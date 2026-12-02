@@ -12,7 +12,9 @@ App Android que abre YouTube directamente, sin anuncios y con reproducción en s
 | Abre YouTube al iniciar | Carga `m.youtube.com` dentro de la app. También abre enlaces de YouTube y lo que compartas desde otras apps. |
 | DNS NextDNS solo dentro de la app | Sin VPN. El WebView de RedPlus sale por un proxy interno (127.0.0.1) que resuelve cada dominio con NextDNS (`https://dns.nextdns.io/4e68f6`, DNS-over-HTTPS). El resto del teléfono usa su DNS normal. Si NextDNS bloqueara un dominio imprescindible del video (googlevideo, ytimg...), ese dominio se resuelve con el DNS normal para que el video cargue igual. |
 | Bloqueo de anuncios de YouTube | Bloquea peticiones de anuncios dentro de la app, elimina los anuncios de la respuesta del reproductor, oculta banners y salta automáticamente cualquier anuncio de video que se cuele. |
-| Segundo plano / pantalla apagada | Servicio en primer plano con notificación (Play/Pausa, Cerrar), WakeLock, WifiLock y controles en la pantalla de bloqueo. |
+| Segundo plano / pantalla apagada | El WebView nunca se entera de que la app quedó oculta (así Chrome no pausa el video) y, si algo lo pausa, se reanuda solo. Servicio en primer plano con WakeLock y WifiLock. |
+| Controles | Notificación y pantalla de bloqueo con carátula del video, -10s / Play-Pausa / +10s / Cerrar, barra de progreso y botones de audífonos. Pausa sola si se desconectan los audífonos. |
+| Menú R+ (botón flotante, se puede arrastrar) | Temporizador de apagado, velocidad 0.5x–2x, repetir video, SponsorBlock (salta patrocinios, autopromoción y recordatorios de suscripción), ventana flotante (PiP) o solo audio al salir, YouTube Music, compartir, estadísticas de anuncios bloqueados. |
 
 ## Instalación
 

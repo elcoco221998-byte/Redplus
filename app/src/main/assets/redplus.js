@@ -1,11 +1,14 @@
-/* RedPlus: bloqueo de anuncios + reproducción en segundo plano para YouTube */
+/* RedPlus: bloqueo de anuncios, segundo plano, SponsorBlock, velocidad, repetir */
 (function () {
   if (window.__redplus) return;
   window.__redplus = true;
 
-  /* ---------- 1. Reproducción en segundo plano ----------
-   * YouTube pausa el video cuando la página deja de ser visible.
-   * Hacemos que la página crea que siempre está visible. */
+  var cfg = window.__redplusCfg || {};
+  window.__redplusSetCfg = function (c) { cfg = c || {}; window.__redplusCfg = cfg; };
+  function on(k, def) { return cfg[k] === undefined ? def : cfg[k]; }
+  var bridge = function () { return window.RedPlusBridge; };
+
+  /* ---------- 1. Reproducción en segundo plano ---------- */
   try {
     var dp = Document.prototype;
     Object.defineProperty(dp, 'hidden', { get: function () { return false; }, configurable: true });
@@ -20,9 +23,19 @@
     document.addEventListener(ev, stop, true);
   });
 
+  // Estado que controla la app: si está en segundo plano y si el usuario pausó a propósito.
+  window.__redplusBg = false;
+  window.__redplusUserPaused = false;
+  window.__redplusSetBg = function (bg) {
+    var v = document.querySelector('video');
+    window.__redplusUserPaused = v ? v.paused : true;
+    window.__redplusBg = bg;
+  };
+
   /* ---------- 2. Quitar anuncios de las respuestas del reproductor ---------- */
-  var AD_KEYS = ['adPlacements', 'adSlots', 'playerAds', 'adBreakHeartbeatParams'];
+  var AD_KEYS = ['adPlacements', 'adSlots', 'playerAds'];
   function strip(o, depth) {
+    if (!on('adblock', true)) return o;
     if (!o || typeof o !== 'object' || depth > 4) return o;
     for (var i = 0; i < AD_KEYS.length; i++) {
       if (AD_KEYS[i] in o) { try { delete o[AD_KEYS[i]]; } catch (e) {} }
@@ -54,78 +67,169 @@
     } catch (e) {}
   });
 
-  /* ---------- 3. Ocultar banners / anuncios del feed ---------- */
-  var CSS = [
+  /* ---------- 3. CSS: ocultar anuncios + modo ventana flotante ---------- */
+  var AD_CSS = [
     'ytm-promoted-sparkles-web-renderer', 'ytm-promoted-video-renderer', 'ytm-companion-ad-renderer',
     'ad-slot-renderer', 'ytm-ad-slot-renderer', 'ytd-ad-slot-renderer', 'ytd-in-feed-ad-layout-renderer',
     'ytd-banner-promo-renderer', 'ytd-statement-banner-renderer', 'ytd-promoted-sparkles-web-renderer',
     'ytd-display-ad-renderer', 'ytd-companion-slot-renderer', 'ytd-action-companion-ad-renderer',
-    'ytd-player-legacy-desktop-watch-ads-renderer', 'ytm-mealbar-promo-renderer',
-    'ytm-paid-content-overlay-renderer', 'ytm-statement-banner-renderer',
+    'ytm-mealbar-promo-renderer', 'ytm-paid-content-overlay-renderer', 'ytm-statement-banner-renderer',
     '.ytp-ad-overlay-container', '.ytp-ad-message-container', '.ytp-ad-image-overlay',
-    '#player-ads', '#masthead-ad', '.ytd-merch-shelf-renderer', 'ytm-item-section-renderer:has(ad-slot-renderer)',
+    '#player-ads', '#masthead-ad', 'ytm-item-section-renderer:has(ad-slot-renderer)',
     'ytm-rich-item-renderer:has(ad-slot-renderer)', 'ytd-rich-item-renderer:has(ytd-ad-slot-renderer)'
   ].join(',') + '{display:none!important}';
+  var PIP_CSS =
+    'html.redplus-pip,html.redplus-pip body{overflow:hidden!important;background:#000!important}' +
+    'html.redplus-pip video{position:fixed!important;top:0!important;left:0!important;width:100vw!important;' +
+    'height:100vh!important;z-index:2147483646!important;background:#000!important;object-fit:contain!important}' +
+    '#redplus-toast{position:fixed;left:50%;bottom:88px;transform:translateX(-50%);background:rgba(20,20,20,.92);' +
+    'color:#fff;font:14px sans-serif;padding:8px 14px;border-radius:18px;z-index:2147483647;pointer-events:none;' +
+    'transition:opacity .3s;border:1px solid #e50914}';
   function addCss() {
-    if (document.getElementById('redplus-css')) return;
     var root = document.head || document.documentElement;
     if (!root) return;
-    var s = document.createElement('style');
-    s.id = 'redplus-css';
-    s.textContent = CSS;
-    root.appendChild(s);
+    var s = document.getElementById('redplus-css');
+    if (!s) { s = document.createElement('style'); s.id = 'redplus-css'; root.appendChild(s); }
+    var want = (on('adblock', true) ? AD_CSS : '') + PIP_CSS;
+    if (s.textContent !== want) s.textContent = want;
   }
+  window.__redplusPip = function (onPip) {
+    document.documentElement.classList.toggle('redplus-pip', !!onPip);
+  };
 
-  /* ---------- 4. Saltar anuncios de video que logren colarse ---------- */
-  var mutedByUs = false;
+  function toast(msg) {
+    if (!document.body) return;
+    var t = document.getElementById('redplus-toast');
+    if (!t) { t = document.createElement('div'); t.id = 'redplus-toast'; document.body.appendChild(t); }
+    t.textContent = msg;
+    t.style.opacity = '1';
+    clearTimeout(t._h);
+    t._h = setTimeout(function () { t.style.opacity = '0'; }, 2200);
+  }
+  window.__redplusToast = toast;
+
+  /* ---------- 4. Video: estado, segundo plano, velocidad, repetir ---------- */
   var hooked = null;
+  function videoId() {
+    var m = location.href.match(/[?&]v=([\w-]{11})/) || location.pathname.match(/\/(?:shorts|live|embed)\/([\w-]{11})/);
+    return m ? m[1] : '';
+  }
+  function title() {
+    var t = document.querySelector('.slim-video-information-title, .slim-video-metadata-header h2, h1.title, ytm-slim-video-information-renderer h2');
+    var s = (t && t.textContent.trim()) || document.title || '';
+    return s.replace(/ - YouTube$/, '');
+  }
+  function author() {
+    var a = document.querySelector('.slim-owner-channel-name, ytm-slim-owner-renderer .slim-owner-channel-name, .ytm-channel-name');
+    return a ? a.textContent.trim() : '';
+  }
   function report(v) {
     try {
-      if (window.RedPlusBridge) {
-        var t = (document.title || '').replace(/ - YouTube$/, '');
-        window.RedPlusBridge.onState(!v.paused, t);
-      }
+      var b = bridge();
+      if (b) b.onState(!v.paused, title(), author(), videoId(),
+        Math.floor((isFinite(v.duration) ? v.duration : 0) * 1000), Math.floor(v.currentTime * 1000));
     } catch (e) {}
   }
   function hookVideo(v) {
     if (hooked === v) return;
     hooked = v;
-    ['play', 'playing', 'pause', 'ended', 'loadedmetadata'].forEach(function (ev) {
+    ['play', 'playing', 'pause', 'ended', 'loadedmetadata', 'seeked', 'ratechange'].forEach(function (ev) {
       v.addEventListener(ev, function () { report(v); });
     });
+    v.addEventListener('loadedmetadata', function () {
+      var sp = on('speed', 1);
+      if (sp && sp !== 1 && !isAd()) { try { v.playbackRate = sp; } catch (e) {} }
+    });
+    // Si el sistema pausa el video estando en segundo plano (y no fue el usuario), lo reanudamos.
+    v.addEventListener('pause', function () {
+      if (window.__redplusBg && !window.__redplusUserPaused && !v.ended) {
+        setTimeout(function () { if (v.paused && !window.__redplusUserPaused) v.play().catch(function () {}); }, 400);
+      }
+    });
   }
-  function tick() {
-    addCss();
-    var v = document.querySelector('video');
-    if (v) hookVideo(v);
+
+  /* ---------- 5. Saltar anuncios de video que logren colarse ---------- */
+  var mutedByUs = false;
+  function isAd() {
     var player = document.querySelector('.html5-video-player, #movie_player');
-    // Sólo se considera anuncio si el reproductor lo marca Y se ve la interfaz del anuncio.
-    // (Así nunca se adelanta un video normal.)
     var adUi = document.querySelector(
       '.ytp-ad-player-overlay, .ytp-ad-player-overlay-layout, .ytp-ad-text, .ytp-ad-preview-container, ' +
-      '.ytp-ad-module .ytp-ad-duration-remaining, .ad-simple-attributed-string, .ytm-ad-overlay, ytm-companion-ad-renderer');
-    var adShowing = player && player.classList.contains('ad-showing') && adUi;
-    if (adShowing && v) {
+      '.ytp-ad-module .ytp-ad-duration-remaining, .ad-simple-attributed-string, .ytm-ad-overlay');
+    return !!(player && player.classList.contains('ad-showing') && adUi);
+  }
+  var adCounted = false;
+  function skipAds(v) {
+    if (!on('adblock', true)) return;
+    if (isAd()) {
       if (!v.muted) { v.muted = true; mutedByUs = true; }
-      // Los anuncios duran poco; nunca se adelanta algo de más de 3 minutos.
       if (isFinite(v.duration) && v.duration > 0 && v.duration < 180) v.currentTime = v.duration;
-    } else if (v && mutedByUs) {
-      v.muted = false;
-      mutedByUs = false;
+      if (!adCounted) { adCounted = true; try { bridge() && bridge().onAdSkipped(); } catch (e) {} }
+    } else {
+      adCounted = false;
+      if (mutedByUs) { v.muted = false; mutedByUs = false; }
     }
     var btns = document.querySelectorAll(
       '.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, ' +
       '.ytp-ad-skip-button-container button, [id^="skip-button"] button, .ytm-skip-ad-button');
     for (var i = 0; i < btns.length; i++) { try { btns[i].click(); } catch (e) {} }
   }
-  setInterval(tick, 250);
 
-  /* ---------- 5. Control desde la notificación ---------- */
-  window.__redplusToggle = function () {
+  /* ---------- 6. SponsorBlock: salta patrocinios, autopromoción, "suscríbete" ---------- */
+  var sbId = '', sbSegs = [];
+  var SB_LABELS = { sponsor: 'patrocinio', selfpromo: 'autopromoción', interaction: 'recordatorio de suscripción',
+    music_offtopic: 'parte sin música', intro: 'intro', outro: 'final' };
+  function loadSponsor(id) {
+    sbId = id; sbSegs = [];
+    if (!id || !on('sponsorblock', true)) return;
+    var cats = encodeURIComponent(JSON.stringify(['sponsor', 'selfpromo', 'interaction', 'music_offtopic']));
+    fetch('https://sponsor.ajay.app/api/skipSegments?videoID=' + id + '&categories=' + cats)
+      .then(function (r) { return r.ok ? r.text() : '[]'; })
+      .then(function (t) {
+        if (sbId !== id) return;
+        var arr = origParse(t);
+        sbSegs = (arr || []).map(function (s) { return { a: s.segment[0], b: s.segment[1], c: s.category, u: s.UUID }; });
+      }).catch(function () {});
+  }
+  function sponsor(v) {
+    var id = videoId();
+    if (id !== sbId) loadSponsor(id);
+    if (!on('sponsorblock', true) || isAd()) return;
+    var t = v.currentTime;
+    for (var i = 0; i < sbSegs.length; i++) {
+      var s = sbSegs[i];
+      if (t >= s.a && t < s.b - 0.4) {
+        v.currentTime = s.b;
+        toast('⏭ Saltado: ' + (SB_LABELS[s.c] || s.c));
+        try { bridge() && bridge().onSponsorSkipped(); } catch (e) {}
+        break;
+      }
+    }
+  }
+
+  /* ---------- Bucle principal ---------- */
+  function tick() {
+    addCss();
     var v = document.querySelector('video');
     if (!v) return;
-    if (v.paused) v.play(); else v.pause();
+    hookVideo(v);
+    skipAds(v);
+    sponsor(v);
+    var lp = !!on('loop', false);
+    if (v.loop !== lp) v.loop = lp;
+  }
+  setInterval(tick, 250);
+
+  /* ---------- Control desde la notificación / menú ---------- */
+  function vid() { return document.querySelector('video'); }
+  window.__redplusToggle = function () {
+    var v = vid(); if (!v) return;
+    if (v.paused) { window.__redplusUserPaused = false; v.play(); }
+    else { window.__redplusUserPaused = true; v.pause(); }
   };
-  window.__redplusPlay = function () { var v = document.querySelector('video'); if (v) v.play(); };
-  window.__redplusPause = function () { var v = document.querySelector('video'); if (v) v.pause(); };
+  window.__redplusPlay = function () { var v = vid(); if (v) { window.__redplusUserPaused = false; v.play(); } };
+  window.__redplusPause = function () { var v = vid(); if (v) { window.__redplusUserPaused = true; v.pause(); } };
+  window.__redplusSeek = function (d) { var v = vid(); if (v) v.currentTime = Math.max(0, v.currentTime + d); };
+  window.__redplusSeekTo = function (s) { var v = vid(); if (v) v.currentTime = s; };
+  window.__redplusSpeed = function (s) { var v = vid(); if (v) v.playbackRate = s; toast('Velocidad ' + s + 'x'); };
+  window.__redplusInfo = function () { var v = vid(); return JSON.stringify({ id: videoId(), title: title(), playing: v ? !v.paused : false }); };
 })();

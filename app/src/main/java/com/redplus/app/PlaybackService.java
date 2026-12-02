@@ -5,42 +5,91 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.drawable.Icon;
+import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
+
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 
 /**
  * Servicio en primer plano que mantiene viva la reproducción con la pantalla apagada:
- * - notificación persistente con controles (play/pausa, cerrar)
- * - WakeLock parcial para que la CPU no se duerma
- * - WifiLock para que el Wi-Fi no se apague
- * - MediaSession para controles en pantalla de bloqueo y audífonos
+ * notificación con controles, controles en pantalla de bloqueo con carátula, WakeLock,
+ * WifiLock, temporizador de apagado y pausa al desconectar audífonos.
  */
 public class PlaybackService extends Service {
 
     static final String ACTION_TOGGLE = "com.redplus.app.TOGGLE";
+    static final String ACTION_REWIND = "com.redplus.app.REWIND";
+    static final String ACTION_FORWARD = "com.redplus.app.FORWARD";
     static final String ACTION_CLOSE = "com.redplus.app.CLOSE";
     static final String ACTION_STATE = "com.redplus.app.STATE";
+    static final String ACTION_SLEEP = "com.redplus.app.SLEEP";
 
     private static final String CHANNEL = "playback";
     private static final int NOTIF_ID = 42;
 
+    /** Momento (elapsedRealtime) en que se apagará la música; 0 = sin temporizador. */
+    static long sleepAt = 0;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
     private MediaSession session;
     private boolean playing;
+    private boolean noisyRegistered;
     private String title = "YouTube sin anuncios";
+    private String author = "RedPlus";
+    private String videoId = "";
+    private long duration, position;
+    private Bitmap artwork;
 
-    static void updateState(Context ctx, boolean playing, String title) {
+    private final BroadcastReceiver noisy = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            // Se desconectaron los audífonos / Bluetooth: pausamos para no sonar por el altavoz.
+            MainActivity a = MainActivity.instance;
+            if (a != null) a.pause();
+        }
+    };
+
+    private final Runnable sleepRunnable = () -> {
+        sleepAt = 0;
+        MainActivity a = MainActivity.instance;
+        if (a != null) a.pause();
+        refresh();
+    };
+
+    static void updateState(Context ctx, boolean playing, String title, String author, String id,
+                            long duration, long position) {
         Intent i = new Intent(ctx, PlaybackService.class).setAction(ACTION_STATE)
-                .putExtra("playing", playing).putExtra("title", title);
+                .putExtra("playing", playing).putExtra("title", title).putExtra("author", author)
+                .putExtra("id", id).putExtra("duration", duration).putExtra("position", position);
+        send(ctx, i);
+    }
+
+    static void setSleepTimer(Context ctx, int minutes) {
+        send(ctx, new Intent(ctx, PlaybackService.class).setAction(ACTION_SLEEP).putExtra("minutes", minutes));
+    }
+
+    private static void send(Context ctx, Intent i) {
         try {
             ctx.startService(i);
         } catch (Exception ignored) {
@@ -57,9 +106,14 @@ public class PlaybackService extends Service {
 
         session = new MediaSession(this, "RedPlus");
         session.setCallback(new MediaSession.Callback() {
-            @Override public void onPlay() { MainActivity a = MainActivity.instance; if (a != null) a.play(); }
-            @Override public void onPause() { MainActivity a = MainActivity.instance; if (a != null) a.pause(); }
-            @Override public void onStop() { MainActivity a = MainActivity.instance; if (a != null) a.pause(); }
+            @Override public void onPlay() { act(MainActivity::play); }
+            @Override public void onPause() { act(MainActivity::pause); }
+            @Override public void onStop() { act(MainActivity::pause); }
+            @Override public void onFastForward() { act(a -> a.seek(10)); }
+            @Override public void onRewind() { act(a -> a.seek(-10)); }
+            @Override public void onSkipToNext() { act(a -> a.seek(30)); }
+            @Override public void onSkipToPrevious() { act(a -> a.seek(-30)); }
+            @Override public void onSeekTo(long pos) { act(a -> a.seekTo(pos / 1000.0)); }
         });
         session.setActive(true);
         updateSession();
@@ -71,25 +125,101 @@ public class PlaybackService extends Service {
         }
     }
 
+    private interface Act { void run(MainActivity a); }
+
+    private static void act(Act f) {
+        MainActivity a = MainActivity.instance;
+        if (a != null) f.run(a);
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent != null ? intent.getAction() : null;
-        MainActivity a = MainActivity.instance;
         if (ACTION_TOGGLE.equals(action)) {
-            if (a != null) a.togglePlay();
+            act(MainActivity::togglePlay);
+        } else if (ACTION_REWIND.equals(action)) {
+            act(a -> a.seek(-10));
+        } else if (ACTION_FORWARD.equals(action)) {
+            act(a -> a.seek(10));
         } else if (ACTION_CLOSE.equals(action)) {
-            if (a != null) a.closeApp();
+            act(MainActivity::closeApp);
             stopSelf();
             return START_NOT_STICKY;
+        } else if (ACTION_SLEEP.equals(action)) {
+            int min = intent.getIntExtra("minutes", 0);
+            handler.removeCallbacks(sleepRunnable);
+            if (min > 0) {
+                sleepAt = SystemClock.elapsedRealtime() + min * 60_000L;
+                handler.postDelayed(sleepRunnable, min * 60_000L);
+            } else {
+                sleepAt = 0;
+            }
+            refresh();
         } else if (ACTION_STATE.equals(action)) {
             playing = intent.getBooleanExtra("playing", false);
             String t = intent.getStringExtra("title");
             if (t != null && !t.isEmpty()) title = t;
+            String au = intent.getStringExtra("author");
+            author = au != null && !au.isEmpty() ? au : "RedPlus";
+            duration = intent.getLongExtra("duration", 0);
+            position = intent.getLongExtra("position", 0);
+            String id = intent.getStringExtra("id");
+            if (id != null && !id.equals(videoId)) {
+                videoId = id;
+                artwork = null;
+                if (!id.isEmpty()) loadArtwork(id);
+            }
             setLocks(playing);
-            updateSession();
-            getSystemService(NotificationManager.class).notify(NOTIF_ID, buildNotification());
+            setNoisy(playing);
+            refresh();
         }
         return START_NOT_STICKY;
+    }
+
+    private void refresh() {
+        updateSession();
+        getSystemService(NotificationManager.class).notify(NOTIF_ID, buildNotification());
+    }
+
+    private void loadArtwork(final String id) {
+        new Thread(() -> {
+            Bitmap bmp = null;
+            for (String q : new String[]{"maxresdefault", "hqdefault"}) {
+                try {
+                    HttpURLConnection c = (HttpURLConnection)
+                            new URL("https://i.ytimg.com/vi/" + id + "/" + q + ".jpg").openConnection();
+                    c.setConnectTimeout(6000);
+                    c.setReadTimeout(6000);
+                    if (c.getResponseCode() == 200) {
+                        try (InputStream in = c.getInputStream()) {
+                            bmp = BitmapFactory.decodeStream(in);
+                        }
+                    }
+                    c.disconnect();
+                    if (bmp != null) break;
+                } catch (Exception ignored) {
+                }
+            }
+            final Bitmap result = bmp;
+            handler.post(() -> {
+                if (id.equals(videoId) && result != null) {
+                    artwork = result;
+                    refresh();
+                }
+            });
+        }).start();
+    }
+
+    private void setNoisy(boolean on) {
+        if (on && !noisyRegistered) {
+            IntentFilter f = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(noisy, f, Context.RECEIVER_EXPORTED);
+            else registerReceiver(noisy, f);
+            noisyRegistered = true;
+        } else if (!on && noisyRegistered) {
+            unregisterReceiver(noisy);
+            noisyRegistered = false;
+        }
     }
 
     private void setLocks(boolean on) {
@@ -118,15 +248,20 @@ public class PlaybackService extends Service {
     }
 
     private void updateSession() {
-        session.setMetadata(new MediaMetadata.Builder()
+        MediaMetadata.Builder mb = new MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, "RedPlus")
-                .build());
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, author);
+        if (duration > 0) mb.putLong(MediaMetadata.METADATA_KEY_DURATION, duration);
+        if (artwork != null) mb.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artwork);
+        session.setMetadata(mb.build());
         session.setPlaybackState(new PlaybackState.Builder()
                 .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
-                        | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP)
+                        | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP
+                        | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_FAST_FORWARD
+                        | PlaybackState.ACTION_REWIND | PlaybackState.ACTION_SKIP_TO_NEXT
+                        | PlaybackState.ACTION_SKIP_TO_PREVIOUS)
                 .setState(playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
-                        PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+                        position, playing ? 1f : 0f)
                 .build());
     }
 
@@ -134,36 +269,47 @@ public class PlaybackService extends Service {
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
         PendingIntent open = PendingIntent.getActivity(this, 0,
                 new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), piFlags);
-        PendingIntent toggle = PendingIntent.getService(this, 1,
-                new Intent(this, PlaybackService.class).setAction(ACTION_TOGGLE), piFlags);
-        PendingIntent close = PendingIntent.getService(this, 2,
-                new Intent(this, PlaybackService.class).setAction(ACTION_CLOSE), piFlags);
 
-        Notification.Action toggleAction = new Notification.Action.Builder(
-                android.graphics.drawable.Icon.createWithResource(this, playing ? R.drawable.ic_pause : R.drawable.ic_play),
-                playing ? "Pausa" : "Reproducir", toggle).build();
-        Notification.Action closeAction = new Notification.Action.Builder(
-                android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_close),
-                "Cerrar", close).build();
+        String text;
+        if (sleepAt > 0) {
+            long min = Math.max(1, (sleepAt - SystemClock.elapsedRealtime() + 59_999) / 60_000);
+            text = (playing ? "▶ " : "⏸ ") + author + " · se apaga en " + min + " min";
+        } else {
+            text = playing ? author + " · en segundo plano" : author;
+        }
 
-        return new Notification.Builder(this, CHANNEL)
+        Notification.Builder b = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notif)
                 .setContentTitle(title)
-                .setContentText(playing ? "Reproduciendo en segundo plano" : "RedPlus listo")
+                .setContentText(text)
                 .setContentIntent(open)
                 .setOngoing(true)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .addAction(toggleAction)
-                .addAction(closeAction)
+                .addAction(action(R.drawable.ic_replay10, "-10s", ACTION_REWIND, 1))
+                .addAction(action(playing ? R.drawable.ic_pause : R.drawable.ic_play,
+                        playing ? "Pausa" : "Reproducir", ACTION_TOGGLE, 2))
+                .addAction(action(R.drawable.ic_forward10, "+10s", ACTION_FORWARD, 3))
+                .addAction(action(R.drawable.ic_close, "Cerrar", ACTION_CLOSE, 4))
                 .setStyle(new Notification.MediaStyle()
                         .setMediaSession(session.getSessionToken())
-                        .setShowActionsInCompactView(0, 1))
-                .build();
+                        .setShowActionsInCompactView(0, 1, 2));
+        if (artwork != null) b.setLargeIcon(artwork);
+        return b.build();
+    }
+
+    private Notification.Action action(int icon, String label, String act, int req) {
+        PendingIntent pi = PendingIntent.getService(this, req,
+                new Intent(this, PlaybackService.class).setAction(act),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Action.Builder(Icon.createWithResource(this, icon), label, pi).build();
     }
 
     @Override
     public void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
+        sleepAt = 0;
         setLocks(false);
+        setNoisy(false);
         if (session != null) session.release();
         super.onDestroy();
     }
