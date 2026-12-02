@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="rp_bg">#FF0F0F0F</color>
+    <color name="rp_surface">#FF1C1C1C</color>
+    <color name="rp_red">#FFE50914</color>
+    <color name="rp_text">#FFF1F1F1</color>
+    <color name="rp_text2">#FFAAAAAA</color>
+</resources>

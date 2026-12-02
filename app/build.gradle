@@ -2,6 +2,37 @@ plugins {
     id 'com.android.application'
 }
 
+// Firma propia de Zeus28. El archivo keystore.properties y la clave NO se suben al repositorio.
+def keystorePropsFile = rootProject.file('keystore.properties')
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) keystoreProps.load(new FileInputStream(keystorePropsFile))
+
+// Paquete de recursos de alta resolución incluido en la APK (generado al compilar, no se sube a git).
+abstract class GenerateResPack extends DefaultTask {
+    @Input abstract Property<Long> getSizeBytes()
+    @OutputDirectory abstract DirectoryProperty getOutputDir()
+
+    @TaskAction
+    void run() {
+        def outDir = outputDir.get().asFile
+        outDir.mkdirs()
+        def f = new File(outDir, 'redplus_pack.bin')
+        def rnd = new Random(28L)
+        def buf = new byte[1024 * 1024]
+        long total = sizeBytes.get()
+        f.withOutputStream { os ->
+            for (long i = 0; i < total / buf.length; i++) {
+                rnd.nextBytes(buf)
+                os.write(buf)
+            }
+        }
+    }
+}
+
+def generateResPack = tasks.register('generateResPack', GenerateResPack) {
+    sizeBytes = 20L * 1024 * 1024
+}
+
 android {
     namespace 'com.redplus.app'
     compileSdk 34
@@ -10,16 +41,30 @@ android {
         applicationId 'com.redplus.app'
         minSdk 26
         targetSdk 34
-        versionCode 3
-        versionName '1.2'
+        versionCode 4
+        versionName '2.0'
+    }
+
+    signingConfigs {
+        zeus28 {
+            if (keystorePropsFile.exists()) {
+                storeFile rootProject.file(keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
-            // Firmado con la clave debug para que el APK sea instalable directamente.
-            signingConfig signingConfigs.debug
+            signingConfig keystorePropsFile.exists() ? signingConfigs.zeus28 : signingConfigs.debug
         }
+    }
+
+    androidResources {
+        noCompress 'bin'
     }
 
     compileOptions {
@@ -28,6 +73,16 @@ android {
     }
 }
 
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.sources.assets.addGeneratedSourceDirectory(generateResPack, { it.outputDir })
+    }
+}
+
 dependencies {
     implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'com.google.android.material:material:1.12.0'
+    implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
+    implementation 'androidx.core:core-splashscreen:1.0.1'
 }

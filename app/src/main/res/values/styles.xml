@@ -1,8 +1,75 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Pantalla de arranque del sistema -->
+    <style name="Theme.RedPlus.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/rp_bg</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash</item>
+        <item name="postSplashScreenTheme">@style/AppTheme</item>
+    </style>
+
     <style name="AppTheme" parent="android:Theme.DeviceDefault.NoActionBar">
-        <item name="android:windowBackground">@android:color/black</item>
-        <item name="android:statusBarColor">#FF0F0F0F</item>
-        <item name="android:navigationBarColor">#FF0F0F0F</item>
+        <item name="android:windowBackground">@color/rp_bg</item>
+        <item name="android:statusBarColor">@color/rp_bg</item>
+        <item name="android:navigationBarColor">@color/rp_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <style name="Theme.RedPlus.Settings" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/rp_red</item>
+        <item name="colorOnPrimary">#FFFFFFFF</item>
+        <item name="colorPrimaryContainer">#FF5C0006</item>
+        <item name="colorSecondary">@color/rp_red</item>
+        <item name="colorSurface">@color/rp_bg</item>
+        <item name="colorSurfaceContainer">@color/rp_surface</item>
+        <item name="colorSurfaceContainerHigh">@color/rp_surface</item>
+        <item name="android:colorBackground">@color/rp_bg</item>
+        <item name="android:statusBarColor">@color/rp_bg</item>
+        <item name="android:navigationBarColor">@color/rp_bg</item>
+    </style>
+
+    <style name="RpSection">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:paddingStart">20dp</item>
+        <item name="android:paddingTop">24dp</item>
+        <item name="android:paddingBottom">8dp</item>
+        <item name="android:textColor">@color/rp_red</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="RpRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">64dp</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:paddingStart">20dp</item>
+        <item name="android:paddingEnd">20dp</item>
+        <item name="android:background">?attr/selectableItemBackground</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+    </style>
+
+    <style name="RpIcon">
+        <item name="android:layout_width">24dp</item>
+        <item name="android:layout_height">24dp</item>
+        <item name="android:layout_marginEnd">20dp</item>
+        <item name="tint">@color/rp_text2</item>
+    </style>
+
+    <style name="RpTitle">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">@color/rp_text</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+
+    <style name="RpSub">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">@color/rp_text2</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:layout_marginTop">2dp</item>
     </style>
 </resources>

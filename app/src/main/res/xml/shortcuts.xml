@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="settings" android:enabled="true"
+        android:icon="@drawable/ic_shortcut_settings"
+        android:shortcutShortLabel="@string/sc_settings"
+        android:shortcutLongLabel="@string/sc_settings">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="com.redplus.app"
+            android:targetClass="com.redplus.app.SettingsActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="music" android:enabled="true"
+        android:icon="@drawable/ic_shortcut_music"
+        android:shortcutShortLabel="@string/sc_music"
+        android:shortcutLongLabel="@string/sc_music">
+        <intent android:action="android.intent.action.VIEW"
+            android:data="https://music.youtube.com/"
+            android:targetPackage="com.redplus.app"
+            android:targetClass="com.redplus.app.MainActivity" />
+    </shortcut>
+</shortcuts>

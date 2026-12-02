@@ -3,7 +3,7 @@
 App Android que abre YouTube directamente, sin anuncios y con reproducción en segundo plano
 (sigue sonando con la pantalla apagada).
 
-**Descarga:** [`release/RedPlus.apk`](release/RedPlus.apk)
+Hecho por **Zeus28**. La APK se genera con GitHub Actions (artefacto `RedPlus-apk`) o con `./gradlew assembleRelease`.
 
 ## Qué hace
 
@@ -14,7 +14,7 @@ App Android que abre YouTube directamente, sin anuncios y con reproducción en s
 | Bloqueo de anuncios de YouTube | Bloquea peticiones de anuncios dentro de la app, elimina los anuncios de la respuesta del reproductor, oculta banners y salta automáticamente cualquier anuncio de video que se cuele. |
 | Segundo plano / pantalla apagada | El WebView nunca se entera de que la app quedó oculta (así Chrome no pausa el video) y, si algo lo pausa, se reanuda solo. Servicio en primer plano con WakeLock y WifiLock. |
 | Controles | Notificación y pantalla de bloqueo con carátula del video, -10s / Play-Pausa / +10s / Cerrar, barra de progreso y botones de audífonos. Pausa sola si se desconectan los audífonos. |
-| Menú R+ (botón flotante, se puede arrastrar) | Temporizador de apagado, velocidad 0.5x–2x, repetir video, SponsorBlock (salta patrocinios, autopromoción y recordatorios de suscripción), ventana flotante (PiP) o solo audio al salir, YouTube Music, compartir, estadísticas de anuncios bloqueados. |
+| Ajustes (mantén pulsado el ícono › Ajustes, o desde la notificación) | Temporizador de apagado, velocidad 0.5x–2x, repetir video, SponsorBlock (salta patrocinios, autopromoción y recordatorios de suscripción), ventana flotante (PiP) o solo audio al salir, YouTube Music, compartir, estadísticas de anuncios bloqueados. |
 
 ## Instalación
 
@@ -30,3 +30,9 @@ App Android que abre YouTube directamente, sin anuncios y con reproducción en s
 ```bash
 ./gradlew assembleRelease   # requiere Android SDK (compileSdk 34)
 ```
+
+## Firma
+
+Las versiones oficiales se firman con el certificado propio `CN=Zeus28`. La clave (`keystore/zeus28.jks`)
+y sus contraseñas (`keystore.properties`) **no** están en el repositorio: guárdalas en un lugar seguro.
+Sin ellas la compilación se firma con la clave de depuración.

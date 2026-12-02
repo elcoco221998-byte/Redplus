@@ -55,8 +55,8 @@ public class PlaybackService extends Service {
     private MediaSession session;
     private boolean playing;
     private boolean noisyRegistered;
-    private String title = "YouTube sin anuncios";
-    private String author = "RedPlus";
+    private String title = "RedPlus";
+    private String author = "Hecho por Zeus28";
     private String videoId = "";
     private long duration, position;
     private Bitmap artwork;
@@ -273,9 +273,9 @@ public class PlaybackService extends Service {
         String text;
         if (sleepAt > 0) {
             long min = Math.max(1, (sleepAt - SystemClock.elapsedRealtime() + 59_999) / 60_000);
-            text = (playing ? "▶ " : "⏸ ") + author + " · se apaga en " + min + " min";
+            text = author + " · se pausa en " + min + " min";
         } else {
-            text = playing ? author + " · en segundo plano" : author;
+            text = author;
         }
 
         Notification.Builder b = new Notification.Builder(this, CHANNEL)
@@ -290,6 +290,11 @@ public class PlaybackService extends Service {
                         playing ? "Pausa" : "Reproducir", ACTION_TOGGLE, 2))
                 .addAction(action(R.drawable.ic_forward10, "+10s", ACTION_FORWARD, 3))
                 .addAction(action(R.drawable.ic_close, "Cerrar", ACTION_CLOSE, 4))
+                .addAction(new Notification.Action.Builder(
+                        Icon.createWithResource(this, R.drawable.ic_settings), "Ajustes",
+                        PendingIntent.getActivity(this, 5, new Intent(this, SettingsActivity.class)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)).build())
                 .setStyle(new Notification.MediaStyle()
                         .setMediaSession(session.getSessionToken())
                         .setShowActionsInCompactView(0, 1, 2));

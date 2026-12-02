@@ -73,7 +73,7 @@
     'ad-slot-renderer', 'ytm-ad-slot-renderer', 'ytd-ad-slot-renderer', 'ytd-in-feed-ad-layout-renderer',
     'ytd-banner-promo-renderer', 'ytd-statement-banner-renderer', 'ytd-promoted-sparkles-web-renderer',
     'ytd-display-ad-renderer', 'ytd-companion-slot-renderer', 'ytd-action-companion-ad-renderer',
-    'ytm-mealbar-promo-renderer', 'ytm-paid-content-overlay-renderer', 'ytm-statement-banner-renderer',
+    'ytm-mealbar-promo-renderer', 'ytm-open-app-button-renderer', '.mobile-topbar-header-open-app', 'ytm-app-promo-renderer', 'ytm-upsell-dialog-renderer', 'ytm-paid-content-overlay-renderer', 'ytm-statement-banner-renderer',
     '.ytp-ad-overlay-container', '.ytp-ad-message-container', '.ytp-ad-image-overlay',
     '#player-ads', '#masthead-ad', 'ytm-item-section-renderer:has(ad-slot-renderer)',
     'ytm-rich-item-renderer:has(ad-slot-renderer)', 'ytd-rich-item-renderer:has(ytd-ad-slot-renderer)'
@@ -157,15 +157,12 @@
       '.ytp-ad-module .ytp-ad-duration-remaining, .ad-simple-attributed-string, .ytm-ad-overlay');
     return !!(player && player.classList.contains('ad-showing') && adUi);
   }
-  var adCounted = false;
-  function skipAds(v) {
+    function skipAds(v) {
     if (!on('adblock', true)) return;
     if (isAd()) {
       if (!v.muted) { v.muted = true; mutedByUs = true; }
       if (isFinite(v.duration) && v.duration > 0 && v.duration < 180) v.currentTime = v.duration;
-      if (!adCounted) { adCounted = true; try { bridge() && bridge().onAdSkipped(); } catch (e) {} }
     } else {
-      adCounted = false;
       if (mutedByUs) { v.muted = false; mutedByUs = false; }
     }
     var btns = document.querySelectorAll(
@@ -176,8 +173,6 @@
 
   /* ---------- 6. SponsorBlock: salta patrocinios, autopromoción, "suscríbete" ---------- */
   var sbId = '', sbSegs = [];
-  var SB_LABELS = { sponsor: 'patrocinio', selfpromo: 'autopromoción', interaction: 'recordatorio de suscripción',
-    music_offtopic: 'parte sin música', intro: 'intro', outro: 'final' };
   function loadSponsor(id) {
     sbId = id; sbSegs = [];
     if (!id || !on('sponsorblock', true)) return;
@@ -199,8 +194,6 @@
       var s = sbSegs[i];
       if (t >= s.a && t < s.b - 0.4) {
         v.currentTime = s.b;
-        toast('⏭ Saltado: ' + (SB_LABELS[s.c] || s.c));
-        try { bridge() && bridge().onSponsorSkipped(); } catch (e) {}
         break;
       }
     }
@@ -230,6 +223,6 @@
   window.__redplusPause = function () { var v = vid(); if (v) { window.__redplusUserPaused = true; v.pause(); } };
   window.__redplusSeek = function (d) { var v = vid(); if (v) v.currentTime = Math.max(0, v.currentTime + d); };
   window.__redplusSeekTo = function (s) { var v = vid(); if (v) v.currentTime = s; };
-  window.__redplusSpeed = function (s) { var v = vid(); if (v) v.playbackRate = s; toast('Velocidad ' + s + 'x'); };
+  window.__redplusSpeed = function (s) { var v = vid(); if (v) v.playbackRate = s; };
   window.__redplusInfo = function () { var v = vid(); return JSON.stringify({ id: videoId(), title: title(), playing: v ? !v.paused : false }); };
 })();
