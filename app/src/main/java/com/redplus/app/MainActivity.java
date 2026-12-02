@@ -166,6 +166,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         instance = this;
         prefs = getSharedPreferences("redplus", MODE_PRIVATE);
+        miniLive = prefs.getInt("mini_live_fails", 0) < 2;
         injectJs = readAsset("redplus.js");
         setContentView(R.layout.activity_main);
         bindViews();
@@ -866,6 +867,7 @@ public class MainActivity extends Activity {
         Mode prev = mode;
         mode = m;
         if (prev != m) Diag.log("modo " + prev + " -> " + m);
+        if (m == Mode.MINI && prev != Mode.MINI) miniEnteredAt = SystemClock.uptimeMillis();
         player.setMode(m == Mode.MINI, m == Mode.FULLSCREEN);
 
         // Orientación y barras del sistema
@@ -906,6 +908,28 @@ public class MainActivity extends Activity {
         root.post(() -> layoutPlayer(animate && prev != Mode.NONE && m != Mode.NONE));
     }
 
+    private static final int MINI_W = 114, MINI_H = 64;
+    /** Miniatura con video en movimiento; si en este teléfono se traba, se pasa a la de imagen. */
+    private boolean miniLive = true;
+    private long miniEnteredAt, miniLastMoveAt, miniLastPos = -1, userPauseAt;
+
+    private void checkMiniLive(long posMs, boolean isPlaying) {
+        if (mode != Mode.MINI || !miniLive) { miniLastPos = -1; return; }
+        long now = SystemClock.uptimeMillis();
+        if (!isPlaying || posMs != miniLastPos) { miniLastPos = posMs; miniLastMoveAt = now; return; }
+        if (now - miniLastMoveAt > 3500) miniLiveFailed("trabado");
+    }
+
+    private void miniLiveFailed(String why) {
+        if (!miniLive) return;
+        miniLive = false;
+        int fails = prefs.getInt("mini_live_fails", 0) + 1;
+        prefs.edit().putInt("mini_live_fails", fails).apply();
+        Diag.log("mini en vivo falló (" + why + ", #" + fails + "): uso miniatura con imagen");
+        layoutPlayer(false);
+        runJs("window.__redplusKick&&window.__redplusKick()");
+    }
+
     private String miniThumbId = "";
     private void updateMiniThumb() {
         if (miniThumb == null || currentId.isEmpty() || currentId.equals(miniThumbId)) return;
@@ -922,8 +946,17 @@ public class MainActivity extends Activity {
         // MINI: igual que YouTube, el reproductor NO se achica ni se recrea. Se queda exactamente
         // igual que en pantalla completa, solo pasa detrás de la lista (así nunca se para);
         // la barra mini muestra la miniatura, el progreso y los controles.
-        player.setTranslationZ(mode == Mode.MINI ? -dp(30) : 0);
-        if (mode == Mode.MINI) {
+        boolean live = mode == Mode.MINI && miniLive;
+        player.setTranslationZ(mode == Mode.MINI && !live ? -dp(30) : 0);
+        runJs("window.__redplusMini&&window.__redplusMini(" + live + "," + MINI_W + "," + MINI_H + ")");
+        if (live) {
+            // Miniatura en vivo: una "ventana" de 114x64 sobre la esquina del reproductor, que
+            // sigue del mismo tamaño (sin escalar); la página dibuja el video pequeño ahí.
+            animate = false;
+            w = dp(MINI_W);
+            h = dp(MINI_H);
+            y = H - h;
+        } else if (mode == Mode.MINI) {
             if (h > H * 0.45f) h = (int) (H * 0.45f);
         } else if (mode == Mode.FULLSCREEN) {
             h = H;
@@ -965,8 +998,9 @@ public class MainActivity extends Activity {
         // reproductor y el video se queda parado. En la miniatura se dibuja a escala.
         int W = root.getWidth(), H = root.getHeight();
         if (W > 0 && w < W && mode != Mode.FULLSCREEN) {
+            // Mismo tamaño que en pantalla normal, sin escala: solo se recorta.
             int fw = W, fh = Math.min(W * 9 / 16, (int) (H * 0.45f));
-            player.setWebFrame(fw, fh, w / (float) fw, h / (float) fh);
+            player.setWebFrame(fw, fh, 1f, 1f);
         } else {
             player.setWebFrame(0, 0, 1f, 1f);
         }
@@ -1001,6 +1035,7 @@ public class MainActivity extends Activity {
 
     void togglePlay() {
         boolean wantPlay = !player.isPlaying();
+        if (!wantPlay) userPauseAt = SystemClock.uptimeMillis();
         runJs("window.__redplusToggle&&window.__redplusToggle()");
         if (wantPlay) watchPlayStart(); else playRequestAt = 0;
     }
@@ -1026,7 +1061,7 @@ public class MainActivity extends Activity {
 
     void play() { runJs("window.__redplusPlay&&window.__redplusPlay()"); if (!player.isPlaying()) watchPlayStart(); }
 
-    void pause() { playRequestAt = 0; runJs("window.__redplusPause&&window.__redplusPause()"); }
+    void pause() { playRequestAt = 0; userPauseAt = SystemClock.uptimeMillis(); runJs("window.__redplusPause&&window.__redplusPause()"); }
 
     void seek(int seconds) { runJs("window.__redplusSeek&&window.__redplusSeek(" + seconds + ")"); }
 
@@ -1057,6 +1092,12 @@ public class MainActivity extends Activity {
     private class Bridge {
         @JavascriptInterface
         public void onState(boolean isPlaying, String title, String author, String id, long durationMs, long positionMs) {
+            if (!isPlaying) ui.post(() -> {
+                long now = SystemClock.uptimeMillis();
+                if (mode == Mode.MINI && miniLive && now - miniEnteredAt < 6000 && now - userPauseAt > 2000) {
+                    miniLiveFailed("pausa al minimizar");
+                }
+            });
             playing = isPlaying;
             ui.post(() -> {
                 miniPlay.setImageResource(isPlaying ? R.drawable.ic_pause : R.drawable.ic_play);
@@ -1083,6 +1124,7 @@ public class MainActivity extends Activity {
         public void onTick(long posMs, long durMs, boolean isPlaying, boolean buffering) {
             ui.post(() -> {
                 player.onTick(posMs, durMs, isPlaying, buffering);
+                checkMiniLive(posMs, isPlaying);
                 if (miniProgress != null) miniProgress.setProgress(durMs > 0 ? (int) (posMs * 1000 / durMs) : 0);
                 if (mode == Mode.MINI) updateMiniThumb();
             });

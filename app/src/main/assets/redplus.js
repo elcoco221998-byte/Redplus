@@ -265,7 +265,16 @@
     'html.redplus-player video{visibility:visible!important;position:fixed!important;top:0!important;left:0!important;' +
     'width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;' +
     'z-index:2147483647!important;object-fit:contain!important;background:#000!important;transform:none!important;' +
-    'margin:0!important}';
+    'margin:0!important}' +
+    // Miniatura: solo el <video> se dibuja pequeño en la esquina; la página no cambia de tamaño.
+    'html.redplus-mini video{width:var(--rp-mw,114px)!important;height:var(--rp-mh,64px)!important;object-fit:cover!important}';
+  window.__redplusMini = function (on, w, h) {
+    var d = document.documentElement;
+    if (w) d.style.setProperty('--rp-mw', w + 'px');
+    if (h) d.style.setProperty('--rp-mh', h + 'px');
+    d.classList.toggle('redplus-mini', !!on);
+    log('mini ' + (on ? 'en vivo' : 'off'));
+  };
   var soundFor = '', soundTries = 0;
   function ensureSound(v) {
     if (!v.muted && v.volume > 0.05) return;
