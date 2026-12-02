@@ -209,6 +209,22 @@
     'width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;' +
     'z-index:2147483647!important;object-fit:contain!important;background:#000!important;transform:none!important;' +
     'margin:0!important}';
+  function ensureSound(v) {
+    if (!v.muted && v.volume > 0.05) return;
+    v.muted = false;
+    if (v.volume <= 0.05) v.volume = 1;
+    mutedByUs = false;
+    var p = document.getElementById('movie_player');
+    try { if (p && p.unMute) p.unMute(); if (p && p.setVolume) p.setVolume(100); } catch (e) {}
+    try {
+      var now = Date.now();
+      localStorage.setItem('yt-player-volume', JSON.stringify({
+        data: JSON.stringify({ volume: 100, muted: false }), expiration: now + 2592000000, creation: now }));
+    } catch (e) {}
+    // Botón "activar sonido" de YouTube móvil, por si el reproductor lo sigue mostrando.
+    var b = document.querySelector('.ytp-unmute, .ytmUnmuteButton, button.ytp-unmute-inner, .ytm-unmute-button');
+    if (b) { try { b.click(); } catch (e) {} }
+  }
   var fixedFor = null, started = false, lastTick = 0, endedFor = '';
   function playerTick(v) {
     var root = document.head || document.documentElement;
@@ -237,6 +253,9 @@
       });
       v.addEventListener('play', function () { endedFor = ''; });
     }
+    // YouTube móvil arranca los videos en silencio ("toca para activar el sonido") y ese botón
+    // está oculto en RedPlus: siempre se activa el audio fuera de los anuncios.
+    if (!isAd()) ensureSound(v);
     // Arranca solo (salvo que el usuario haya pausado).
     if (!started && v.readyState >= 2 && !isAd()) {
       started = true;
