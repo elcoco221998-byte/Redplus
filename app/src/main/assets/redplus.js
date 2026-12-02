@@ -108,8 +108,20 @@
     } catch (e) {}
     reportPlayability(ps.status || '?', reason);
   }
+  // Sonido completo: YouTube baja el volumen de las canciones fuertes ("normalización");
+  // quitando estos datos el video suena a su volumen original.
+  function fullSound(o) {
+    if (!o || typeof o !== 'object' || !on('fullvolume', true)) return;
+    var pc = o.playerConfig && o.playerConfig.audioConfig;
+    if (pc) {
+      delete pc.loudnessDb; delete pc.perceptualLoudnessDb; delete pc.loudnessTargetLufs;
+      pc.enablePerFormatLoudness = false;
+    }
+    var f = o.streamingData && o.streamingData.adaptiveFormats;
+    if (f) for (var i = 0; i < f.length; i++) { if (f[i]) { delete f[i].loudnessDb; delete f[i].trackAbsoluteLoudnessLkfs; } }
+  }
   function strip(o, depth) {
-    try { if (o && depth === 0) { checkPlayability(o); if (o.playerResponse) checkPlayability(o.playerResponse); } } catch (e) {}
+    try { if (o && depth === 0) { checkPlayability(o); fullSound(o); if (o.playerResponse) { checkPlayability(o.playerResponse); fullSound(o.playerResponse); } } } catch (e) {}
     if (!on('adblock', true) || !PRUNE) return o;
     if (!o || typeof o !== 'object' || depth > 4) return o;
     for (var i = 0; i < AD_KEYS.length; i++) {
@@ -229,7 +241,14 @@
     ['play', 'pause', 'waiting', 'playing', 'stalled', 'seeking', 'emptied', 'error', 'ended'].forEach(function (ev) {
       v.addEventListener(ev, function () { log('ev:' + ev + (ev === 'error' && v.error ? ' ' + v.error.code : '')); });
     });
-    v.addEventListener('volumechange', function () { log('ev:volume muted=' + v.muted + ' vol=' + v.volume.toFixed(2)); });
+    v.addEventListener('volumechange', function () {
+      log('ev:volume muted=' + v.muted + ' vol=' + v.volume.toFixed(2));
+      // RedPlus no tiene control de volumen propio (se usan los botones del teléfono): si YouTube
+      // baja el volumen del video por su cuenta, se devuelve al 100 %.
+      if (on('fullvolume', true) && !v.muted && v.volume < 0.99 && !isAd()) {
+        setTimeout(function () { if (!v.muted && v.volume < 0.99 && !isAd()) v.volume = 1; }, 0);
+      }
+    });
     v.addEventListener('playing', function () { if (!isAd()) ensureSound(v); });
   }
 

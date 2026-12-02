@@ -1134,9 +1134,10 @@ public class MainActivity extends Activity {
     }
 
     private String cfgJson() {
-        return String.format(Locale.US, "{adblock:%b,sponsorblock:%b,loop:%b,speed:%s,player:true}",
+        return String.format(Locale.US, "{adblock:%b,sponsorblock:%b,loop:%b,speed:%s,player:true,fullvolume:%b}",
                 prefs.getBoolean("adblock", true), prefs.getBoolean("sponsorblock", true),
-                prefs.getBoolean("loop", false), Float.toString(prefs.getFloat("speed", 1f)));
+                prefs.getBoolean("loop", false), Float.toString(prefs.getFloat("speed", 1f)),
+                prefs.getBoolean("fullvolume", true));
     }
 
     private class Bridge {
