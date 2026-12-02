@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="@color/rp_bg">
+
+    <com.google.android.material.appbar.MaterialToolbar android:id="@+id/toolbar"
+        android:layout_width="match_parent" android:layout_height="?attr/actionBarSize"
+        android:background="@color/rp_bg" app:title="Cuenta de YouTube"
+        app:titleTextColor="@color/rp_text" app:navigationIcon="?attr/homeAsUpIndicator"
+        app:navigationIconTint="@color/rp_text" />
+
+    <com.google.android.material.progressindicator.LinearProgressIndicator android:id="@+id/progress"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:indeterminate="true" />
+
+    <FrameLayout android:id="@+id/web_box" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1" android:background="#FFFFFFFF" />
+</LinearLayout>

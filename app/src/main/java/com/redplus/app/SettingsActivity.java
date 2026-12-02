@@ -43,6 +43,8 @@ public class SettingsActivity extends AppCompatActivity {
         findViewById(R.id.row_timer).setOnClickListener(v -> chooseTimer());
         findViewById(R.id.row_battery).setOnClickListener(v -> openBattery());
         findViewById(R.id.row_about).setOnClickListener(v -> about());
+        findViewById(R.id.row_about).setOnLongClickListener(v -> { diagnostics(); return true; });
+        findViewById(R.id.row_account).setOnClickListener(v -> account());
         refresh();
     }
 
@@ -76,6 +78,11 @@ public class SettingsActivity extends AppCompatActivity {
         ((TextView) findViewById(R.id.sub_battery)).setText(ok
                 ? "Listo ✓" : "Toca para permitir: evita que se corte el audio");
         ((TextView) findViewById(R.id.sub_about)).setText("Versión " + version());
+        boolean in = Account.signedIn();
+        ((TextView) findViewById(R.id.title_account)).setText(in ? "Cuenta de YouTube" : "Iniciar sesión con YouTube");
+        ((TextView) findViewById(R.id.sub_account)).setText(in
+                ? "Sesión iniciada ✓ · toca para cerrar sesión"
+                : "Tu historial, suscripciones e inicio personalizado");
     }
 
     private void notifyPlayer() {
@@ -152,6 +159,39 @@ public class SettingsActivity extends AppCompatActivity {
         } catch (Exception e) {
             return "";
         }
+    }
+
+    private void account() {
+        if (!Account.signedIn()) {
+            startActivity(new Intent(this, LoginActivity.class));
+            return;
+        }
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Cerrar sesión")
+                .setMessage("Se cerrará tu cuenta de YouTube en RedPlus.")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Cerrar sesión", (d, w) -> Account.signOut(() -> runOnUiThread(() -> {
+                    refresh();
+                    MainActivity a = MainActivity.instance;
+                    if (a != null) a.onAccountChanged();
+                }))).show();
+    }
+
+    private void diagnostics() {
+        final MainActivity a = MainActivity.instance;
+        if (a == null) { showDiag(Diag.dump()); return; }
+        a.playerLog(js -> runOnUiThread(() -> showDiag(Diag.dump() + "\n--- reproductor ---\n" + js)));
+    }
+
+    private void showDiag(String text) {
+        new MaterialAlertDialogBuilder(this)
+                .setTitle("Registro")
+                .setMessage(text.isEmpty() ? "(vacío)" : text)
+                .setNegativeButton("Cerrar", null)
+                .setPositiveButton("Copiar", (d, w) -> {
+                    android.content.ClipboardManager cb = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (cb != null) cb.setPrimaryClip(android.content.ClipData.newPlainText("RedPlus", text));
+                }).show();
     }
 
     private void about() {

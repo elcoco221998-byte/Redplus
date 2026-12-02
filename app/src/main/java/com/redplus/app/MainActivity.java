@@ -48,6 +48,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.core.splashscreen.SplashScreen;
@@ -86,6 +87,9 @@ public class MainActivity extends Activity {
     private static LocalProxy proxy;
 
     // Categorías (la primera es el inicio de YouTube).
+    private static final String[][] ACCOUNT_CHIPS = {{"Historial", "@FEhistory"}, {"Suscripciones", "@FEsubscriptions"}};
+    private String[][] chips;
+    private boolean chipsSignedIn;
     private static final String[][] CHIPS = {
             {"Para ti", ""}, {"Música", "música"}, {"Mixes", "mix música"}, {"Gaming", "gaming"},
             {"Noticias", "noticias"}, {"En vivo", "en vivo ahora"}, {"Deportes", "deportes"},
@@ -189,6 +193,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         applySettings();
+        if (chipsBox != null && chipsSignedIn != Account.signedIn()) onAccountChanged();
     }
 
     @Override
@@ -313,10 +318,22 @@ public class MainActivity extends Activity {
         miniPlay.setOnClickListener(v -> togglePlay());
         findViewById(R.id.mini_close).setOnClickListener(v -> closePlayer());
 
-        for (int i = 0; i < CHIPS.length; i++) {
+        buildChips();
+    }
+
+    /** Categorías; con sesión iniciada se agregan Historial y Suscripciones. */
+    private void buildChips() {
+        chipsSignedIn = Account.signedIn();
+        java.util.ArrayList<String[]> list = new java.util.ArrayList<>();
+        list.add(CHIPS[0]);
+        if (chipsSignedIn) Collections.addAll(list, ACCOUNT_CHIPS);
+        for (int i = 1; i < CHIPS.length; i++) list.add(CHIPS[i]);
+        chips = list.toArray(new String[0][]);
+        chipsBox.removeAllViews();
+        for (int i = 0; i < chips.length; i++) {
             final int idx = i;
             TextView chip = new TextView(this);
-            chip.setText(CHIPS[i][0]);
+            chip.setText(chips[i][0]);
             chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
             chip.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             chip.setTextColor(getColorStateList(R.color.chip_text));
@@ -328,6 +345,30 @@ public class MainActivity extends Activity {
             lp.setMarginEnd(dp(8));
             chipsBox.addView(chip, lp);
         }
+        if (chipIndex >= chips.length) chipIndex = 0;
+        for (int i = 0; i < chipsBox.getChildCount(); i++) chipsBox.getChildAt(i).setSelected(i == chipIndex);
+    }
+
+    /** Se inició o cerró sesión: recarga categorías e inicio. */
+    void onAccountChanged() {
+        ui.post(() -> {
+            Diag.log("cuenta: " + (Account.signedIn() ? "con sesión" : "sin sesión"));
+            chipIndex = 0;
+            buildChips();
+            if (currentQuery == null) selectChip(0);
+        });
+    }
+
+    /** Registro del reproductor (para el diagnóstico oculto de Ajustes). */
+    void playerLog(final java.util.function.Consumer<String> cb) {
+        ui.post(() -> {
+            if (player == null) { cb.accept(""); return; }
+            player.web.evaluateJavascript("(window.__redplusLogs||[]).join('\\n')", res -> {
+                String out = "";
+                try { out = new org.json.JSONArray("[" + res + "]").optString(0, ""); } catch (Exception ignored) { }
+                cb.accept(out);
+            });
+        });
     }
 
     private void addSplash() {
@@ -406,7 +447,7 @@ public class MainActivity extends Activity {
         currentQuery = null;
         for (int i = 0; i < chipsBox.getChildCount(); i++) chipsBox.getChildAt(i).setSelected(i == idx);
         showSearchBar(false);
-        String q = CHIPS[idx][1];
+        String q = chips[idx][1];
         if (q.isEmpty()) loadFeed(null, true); else loadFeed(q, false);
     }
 
@@ -455,6 +496,9 @@ public class MainActivity extends Activity {
                         page = YouTubeApi.search(Locale.getDefault().getLanguage().equals("en") ? "trending" : "tendencias");
                         endpoint = "search";
                     }
+                } else if (query.startsWith("@")) {
+                    page = YouTubeApi.browse(query.substring(1));
+                    endpoint = "browse";
                 } else {
                     page = YouTubeApi.search(query);
                 }
@@ -470,7 +514,12 @@ public class MainActivity extends Activity {
                 refresh.setRefreshing(false);
                 hideSplash();
                 if (failed) {
-                    feedEmpty.setText(p != null && p.videos.isEmpty() && query != null
+                    boolean account = query != null && query.startsWith("@");
+                    feedEmpty.setText(account && !Account.signedIn()
+                            ? "Inicia sesión en Ajustes › Cuenta para ver esto"
+                            : account && p != null && p.videos.isEmpty()
+                            ? ("@FEhistory".equals(query) ? "Tu historial está vacío" : "Sin videos nuevos")
+                            : p != null && p.videos.isEmpty() && query != null
                             ? "Sin resultados" : "No se pudo cargar\nToca para reintentar");
                     feedEmpty.setVisibility(View.VISIBLE);
                     return;
@@ -760,6 +809,7 @@ public class MainActivity extends Activity {
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(w, true);
+        LoginActivity.hideRequestedWith(s);
         w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
         w.addJavascriptInterface(new Bridge(), "RedPlusBridge");
         documentStartSupported = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
@@ -772,7 +822,20 @@ public class MainActivity extends Activity {
     }
 
     /** El proceso interno del reproductor se cayó: se crea uno nuevo y el video sigue. */
+    private final java.util.ArrayDeque<Long> crashes = new java.util.ArrayDeque<>();
     private void recoverPlayer() {
+        long now = SystemClock.uptimeMillis();
+        while (!crashes.isEmpty() && now - crashes.peekFirst() > 120_000) crashes.pollFirst();
+        crashes.addLast(now);
+        Diag.log("reproductor caído (#" + crashes.size() + " en 2 min) id=" + currentId);
+        if (crashes.size() > 3) {
+            // Se cae una y otra vez: no se reintenta en bucle; se crea limpio y queda en pausa.
+            configureWeb(player.recreateWeb());
+            root.post(() -> layoutPlayer(false));
+            Toast.makeText(this, "El video tuvo un problema. Tócalo para reintentar.", Toast.LENGTH_LONG).show();
+            player.reset();
+            return;
+        }
         final String id = currentId;
         final int pos = (int) (player.position() / 1000);
         configureWeb(player.recreateWeb());
@@ -781,6 +844,7 @@ public class MainActivity extends Activity {
     }
 
     private void loadPlayer(final String id, final int startSec) {
+        Diag.log("cargar " + id + " t=" + startSec);
         currentId = id;
         player.reset();
         final String url = "https://m.youtube.com/watch?v=" + id + (startSec > 0 ? "&t=" + startSec + "s" : "");
@@ -927,7 +991,8 @@ public class MainActivity extends Activity {
     }
 
     /** Si el usuario da play y el video sigue parado, se recarga desde el mismo segundo. */
-    private long playRequestAt;
+    private long playRequestAt, lastRescueAt;
+    private String lastRescueId = "";
     private void watchPlayStart() {
         final long req = playRequestAt = SystemClock.uptimeMillis();
         final String id = currentId;
@@ -935,6 +1000,11 @@ public class MainActivity extends Activity {
         ui.postDelayed(() -> {
             if (req != playRequestAt || player.isPlaying() || mode == Mode.NONE
                     || id.isEmpty() || !id.equals(currentId)) return;
+            long now = SystemClock.uptimeMillis();
+            if (id.equals(lastRescueId) && now - lastRescueAt < 30_000) { Diag.log("play sin respuesta (sin recargar otra vez)"); return; }
+            lastRescueId = id;
+            lastRescueAt = now;
+            Diag.log("play sin respuesta: recargo en " + pos / 1000 + "s");
             loadPlayer(id, (int) (pos / 1000));
         }, 3500);
     }

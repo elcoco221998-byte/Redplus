@@ -57,6 +57,13 @@
             android:label="Ajustes"
             android:theme="@style/Theme.RedPlus.Settings" />
 
+        <activity
+            android:name=".LoginActivity"
+            android:exported="false"
+            android:label="Cuenta de YouTube"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:theme="@style/Theme.RedPlus.Settings" />
+
         <service
             android:name=".PlaybackService"
             android:exported="false"

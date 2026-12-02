@@ -8,6 +8,52 @@
   function on(k, def) { return cfg[k] === undefined ? def : cfg[k]; }
   var bridge = function () { return window.RedPlusBridge; };
 
+  // Registro interno (se ve con una pulsación larga en Ajustes > Acerca de).
+  var LOG = window.__redplusLogs = [];
+  function log(m) {
+    var v = document.querySelector('video');
+    var d = new Date();
+    LOG.push(d.toTimeString().slice(0, 8) + ' ' + (v ? v.currentTime.toFixed(1) : '-') + ' ' + m);
+    if (LOG.length > 150) LOG.shift();
+  }
+  window.__redplusLog = log;
+
+  // Controlar el video a través del reproductor de YouTube (y no a sus espaldas) evita que
+  // YouTube y RedPlus se peleen: si se toca el <video> directamente, YouTube lo vuelve a
+  // pausar y queda "como disco rayado".
+  function ytp() {
+    var p = document.getElementById('movie_player');
+    return p && typeof p.playVideo === 'function' ? p : null;
+  }
+  function doPlay(why) {
+    log('play<' + why);
+    var p = ytp();
+    try { if (p) p.playVideo(); } catch (e) {}
+    setTimeout(function () {
+      var v = document.querySelector('video');
+      if (v && v.paused && !window.__redplusUserPaused) v.play().catch(function () {});
+    }, p ? 700 : 0);
+  }
+  function doPause(why) {
+    log('pause<' + why);
+    var p = ytp();
+    try { if (p) { p.pauseVideo(); } } catch (e) {}
+    var v = document.querySelector('video');
+    if (v && !v.paused) v.pause();
+  }
+  function doSeek(sec) {
+    var p = ytp();
+    try { if (p && p.seekTo) { p.seekTo(sec, true); return; } } catch (e) {}
+    var v = document.querySelector('video');
+    if (v) v.currentTime = sec;
+  }
+  // Volumen guardado como "con sonido" antes de que cargue el reproductor.
+  try {
+    var now0 = Date.now();
+    localStorage.setItem('yt-player-volume', JSON.stringify({
+      data: JSON.stringify({ volume: 100, muted: false }), expiration: now0 + 2592000000, creation: now0 }));
+  } catch (e) {}
+
   /* ---------- 1. Reproducción en segundo plano ---------- */
   try {
     var dp = Document.prototype;
@@ -109,7 +155,7 @@
   window.__redplusToast = toast;
 
   /* ---------- 4. Video: estado, segundo plano, velocidad, repetir ---------- */
-  var hooked = null;
+  var hooked = null, resumes = [];
   function videoId() {
     var m = location.href.match(/[?&]v=([\w-]{11})/) || location.pathname.match(/\/(?:shorts|live|embed)\/([\w-]{11})/);
     return m ? m[1] : '';
@@ -144,9 +190,18 @@
     // Si el sistema pausa el video estando en segundo plano (y no fue el usuario), lo reanudamos.
     v.addEventListener('pause', function () {
       if (window.__redplusBg && !window.__redplusUserPaused && !v.ended && videoId()) {
-        setTimeout(function () { if (v.paused && !window.__redplusUserPaused) v.play().catch(function () {}); }, 400);
+        var t = Date.now();
+        resumes = resumes.filter(function (x) { return t - x < 60000; });
+        if (resumes.length >= 3) { log('bg-resume limit'); return; }
+        resumes.push(t);
+        setTimeout(function () { if (v.paused && !window.__redplusUserPaused) doPlay('bg'); }, 400);
       }
     });
+    ['play', 'pause', 'waiting', 'playing', 'stalled', 'seeking', 'emptied', 'error', 'ended'].forEach(function (ev) {
+      v.addEventListener(ev, function () { log('ev:' + ev + (ev === 'error' && v.error ? ' ' + v.error.code : '')); });
+    });
+    v.addEventListener('volumechange', function () { log('ev:volume muted=' + v.muted + ' vol=' + v.volume.toFixed(2)); });
+    v.addEventListener('playing', function () { if (!isAd()) ensureSound(v); });
   }
 
   /* ---------- 5. Saltar anuncios de video que logren colarse ---------- */
@@ -193,8 +248,10 @@
     var t = v.currentTime;
     for (var i = 0; i < sbSegs.length; i++) {
       var s = sbSegs[i];
-      if (t >= s.a && t < s.b - 0.4) {
-        v.currentTime = s.b;
+      if (!s.done && t >= s.a && t < s.b - 0.4) {
+        s.done = true;   // cada segmento se salta una sola vez: nunca se queda brincando
+        log('sponsor ' + s.c + ' -> ' + s.b.toFixed(1));
+        if (!isFinite(v.duration) || s.b < v.duration - 1) doSeek(s.b);
         break;
       }
     }
@@ -209,21 +266,19 @@
     'width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;' +
     'z-index:2147483647!important;object-fit:contain!important;background:#000!important;transform:none!important;' +
     'margin:0!important}';
+  var soundFor = '', soundTries = 0;
   function ensureSound(v) {
     if (!v.muted && v.volume > 0.05) return;
-    v.muted = false;
+    var id = videoId();
+    if (soundFor !== id) { soundFor = id; soundTries = 0; }
+    if (soundTries >= 3) return;
+    soundTries++;
+    log('unmute #' + soundTries);
+    var p = ytp();
+    try { if (p && p.unMute) p.unMute(); if (p && p.setVolume) p.setVolume(100); } catch (e) {}
+    if (v.muted) v.muted = false;
     if (v.volume <= 0.05) v.volume = 1;
     mutedByUs = false;
-    var p = document.getElementById('movie_player');
-    try { if (p && p.unMute) p.unMute(); if (p && p.setVolume) p.setVolume(100); } catch (e) {}
-    try {
-      var now = Date.now();
-      localStorage.setItem('yt-player-volume', JSON.stringify({
-        data: JSON.stringify({ volume: 100, muted: false }), expiration: now + 2592000000, creation: now }));
-    } catch (e) {}
-    // Botón "activar sonido" de YouTube móvil, por si el reproductor lo sigue mostrando.
-    var b = document.querySelector('.ytp-unmute, .ytmUnmuteButton, button.ytp-unmute-inner, .ytm-unmute-button');
-    if (b) { try { b.click(); } catch (e) {} }
   }
   var fixedFor = null, started = false, lastTick = 0, endedFor = '';
   function playerTick(v) {
@@ -253,13 +308,11 @@
       });
       v.addEventListener('play', function () { endedFor = ''; });
     }
-    // YouTube móvil arranca los videos en silencio ("toca para activar el sonido") y ese botón
-    // está oculto en RedPlus: siempre se activa el audio fuera de los anuncios.
-    if (!isAd()) ensureSound(v);
     // Arranca solo (salvo que el usuario haya pausado).
     if (!started && v.readyState >= 2 && !isAd()) {
       started = true;
-      if (v.paused && !window.__redplusUserPaused) v.play().catch(function () {});
+      if (v.paused && !window.__redplusUserPaused) doPlay('start');
+      if (!v.paused) ensureSound(v);
     }
     var now = Date.now();
     if (now - lastTick > 450) {
@@ -290,13 +343,13 @@
   function vid() { return document.querySelector('video'); }
   window.__redplusToggle = function () {
     var v = vid(); if (!v) return;
-    if (v.paused) { window.__redplusUserPaused = false; v.play(); }
-    else { window.__redplusUserPaused = true; v.pause(); }
+    if (v.paused) { window.__redplusUserPaused = false; doPlay('user'); }
+    else { window.__redplusUserPaused = true; doPause('user'); }
   };
-  window.__redplusPlay = function () { var v = vid(); if (v) { window.__redplusUserPaused = false; v.play(); } };
-  window.__redplusPause = function () { var v = vid(); if (v) { window.__redplusUserPaused = true; v.pause(); } };
-  window.__redplusSeek = function (d) { var v = vid(); if (v) v.currentTime = Math.max(0, v.currentTime + d); };
-  window.__redplusSeekTo = function (s) { var v = vid(); if (v) v.currentTime = s; };
+  window.__redplusPlay = function () { window.__redplusUserPaused = false; doPlay('cmd'); };
+  window.__redplusPause = function () { window.__redplusUserPaused = true; doPause('cmd'); };
+  window.__redplusSeek = function (d) { var v = vid(); if (v) doSeek(Math.max(0, v.currentTime + d)); };
+  window.__redplusSeekTo = function (s) { doSeek(s); };
   window.__redplusSpeed = function (s) { var v = vid(); if (v) v.playbackRate = s; };
   window.__redplusInfo = function () { var v = vid(); return JSON.stringify({ id: videoId(), title: title(), playing: v ? !v.paused : false }); };
 })();

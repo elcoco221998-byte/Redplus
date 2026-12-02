@@ -69,14 +69,22 @@ final class YouTubeApi {
 
     private static JSONObject post(String endpoint, JSONObject body) throws Exception {
         body.put("context", context());
-        Request req = new Request.Builder()
+        Request.Builder b = new Request.Builder()
                 .url(BASE + endpoint + "?prettyPrint=false")
                 .header("User-Agent", UA)
                 .header("X-YouTube-Client-Name", "1")
                 .header("X-YouTube-Client-Version", CLIENT_VERSION)
                 .header("Origin", "https://www.youtube.com")
-                .post(RequestBody.create(body.toString(), JSON))
-                .build();
+                .post(RequestBody.create(body.toString(), JSON));
+        // Con sesión iniciada: inicio personalizado, historial y suscripciones.
+        String cookies = Account.cookies();
+        String sapisid = Account.sapisid(cookies);
+        if (sapisid != null) {
+            String auth = Account.authHeader(sapisid);
+            b.header("Cookie", cookies).header("X-Origin", Account.ORIGIN).header("X-Goog-AuthUser", "0");
+            if (auth != null) b.header("Authorization", auth);
+        }
+        Request req = b.build();
         try (Response r = App.http.newCall(req).execute()) {
             if (!r.isSuccessful() || r.body() == null) throw new IOException("HTTP " + r.code());
             return new JSONObject(r.body().string());
@@ -89,6 +97,10 @@ final class YouTubeApi {
 
     static Page home() throws Exception {
         return parsePage(post("browse", new JSONObject().put("browseId", "FEwhat_to_watch")));
+    }
+
+    static Page browse(String browseId) throws Exception {
+        return parsePage(post("browse", new JSONObject().put("browseId", browseId)));
     }
 
     static Page more(String endpoint, String continuation) throws Exception {
