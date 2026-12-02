@@ -110,7 +110,8 @@ public class MainActivity extends Activity {
     private FrameLayout root;
     private View watchLayer, miniBar, searchLayer, splash;
     private TextView queryPill, feedEmpty, miniTitle, miniChannel;
-    private ImageView btnBack, miniPlay;
+    private ImageView btnBack, miniPlay, miniThumb;
+    private ProgressBar miniProgress;
     private View brand, appbarSpace, chipsScroll;
     private LinearLayout chipsBox;
     private RecyclerView feed, watchList, suggestions;
@@ -295,6 +296,8 @@ public class MainActivity extends Activity {
         miniTitle = findViewById(R.id.mini_title);
         miniChannel = findViewById(R.id.mini_channel);
         miniPlay = findViewById(R.id.mini_play);
+        miniThumb = findViewById(R.id.mini_thumb);
+        miniProgress = findViewById(R.id.mini_progress);
         btnBack = findViewById(R.id.btn_back);
         brand = findViewById(R.id.brand);
         appbarSpace = findViewById(R.id.appbar_space);
@@ -891,6 +894,7 @@ public class MainActivity extends Activity {
                     }).start();
         }
         miniBar.setVisibility(m == Mode.MINI ? View.VISIBLE : View.GONE);
+        if (m == Mode.MINI) updateMiniThumb();
         feed.setPadding(0, 0, 0, m == Mode.MINI ? dp(64) : 0);
         if (m == Mode.NONE) {
             player.setVisibility(View.GONE);
@@ -902,14 +906,25 @@ public class MainActivity extends Activity {
         root.post(() -> layoutPlayer(animate && prev != Mode.NONE && m != Mode.NONE));
     }
 
+    private String miniThumbId = "";
+    private void updateMiniThumb() {
+        if (miniThumb == null || currentId.isEmpty() || currentId.equals(miniThumbId)) return;
+        miniThumbId = currentId;
+        try {
+            Glide.with(this).load("https://i.ytimg.com/vi/" + currentId + "/mqdefault.jpg").into(miniThumb);
+        } catch (Exception ignored) { }
+    }
+
     private void layoutPlayer(boolean animate) {
         int W = root.getWidth(), H = root.getHeight();
         if (W == 0 || mode == Mode.NONE) return;
         int x = 0, y = 0, w = W, h = W * 9 / 16;
+        // MINI: igual que YouTube, el reproductor NO se achica ni se recrea. Se queda exactamente
+        // igual que en pantalla completa, solo pasa detrás de la lista (así nunca se para);
+        // la barra mini muestra la miniatura, el progreso y los controles.
+        player.setTranslationZ(mode == Mode.MINI ? -dp(30) : 0);
         if (mode == Mode.MINI) {
-            w = dp(114);
-            h = dp(64);
-            y = H - h;
+            if (h > H * 0.45f) h = (int) (H * 0.45f);
         } else if (mode == Mode.FULLSCREEN) {
             h = H;
         } else {
@@ -1066,7 +1081,11 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void onTick(long posMs, long durMs, boolean isPlaying, boolean buffering) {
-            ui.post(() -> player.onTick(posMs, durMs, isPlaying, buffering));
+            ui.post(() -> {
+                player.onTick(posMs, durMs, isPlaying, buffering);
+                if (miniProgress != null) miniProgress.setProgress(durMs > 0 ? (int) (posMs * 1000 / durMs) : 0);
+                if (mode == Mode.MINI) updateMiniThumb();
+            });
         }
 
         @JavascriptInterface

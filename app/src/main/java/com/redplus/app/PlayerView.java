@@ -212,6 +212,12 @@ public class PlayerView extends FrameLayout {
     private void hideHintNow() { seekHint.setVisibility(GONE); }
     private final Runnable hideHint = this::hideHintNow;
 
+    /** En modo mini el reproductor queda detrás de la lista: no recibe toques. */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        return !mini && super.dispatchTouchEvent(ev);
+    }
+
     void setMode(boolean mini, boolean fullscreen) {
         this.mini = mini;
         this.fullscreen = fullscreen;
