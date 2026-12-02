@@ -10,7 +10,6 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
-import android.net.VpnService;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
@@ -29,6 +28,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
+import androidx.webkit.ProxyConfig;
+import androidx.webkit.ProxyController;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
@@ -42,7 +43,6 @@ import java.util.regex.Pattern;
 public class MainActivity extends Activity {
 
     private static final String HOME_URL = "https://m.youtube.com/";
-    private static final int REQ_VPN = 1;
     private static final int REQ_NOTIF = 2;
 
     /** Referencia para que el servicio de notificación pueda controlar el reproductor. */
@@ -54,6 +54,7 @@ public class MainActivity extends Activity {
     private WebChromeClient.CustomViewCallback customViewCallback;
     private String injectJs;
     private boolean documentStartSupported;
+    private static LocalProxy proxy;
 
     // Dominios / rutas de publicidad y rastreo que se bloquean dentro de la app.
     private static final String[] BLOCKED_HOSTS = {
@@ -111,13 +112,31 @@ public class MainActivity extends Activity {
 
         startPlaybackService();
         requestNotificationPermission();
-        startDnsProtection();
         askBatteryOptimizationOnce();
 
-        if (savedInstanceState != null) {
-            webView.restoreState(savedInstanceState);
-        } else {
-            webView.loadUrl(urlFromIntent(getIntent()));
+        final Bundle saved = savedInstanceState;
+        // DNS de NextDNS sólo para esta app (sin VPN): el WebView sale por un proxy interno
+        // que resuelve los dominios con NextDNS. Cuando está listo, se carga YouTube.
+        setupInAppDns(() -> {
+            if (webView == null) return;
+            if (saved != null) webView.restoreState(saved);
+            else webView.loadUrl(urlFromIntent(getIntent()));
+        });
+    }
+
+    private void setupInAppDns(Runnable then) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            then.run();
+            return;
+        }
+        try {
+            if (proxy == null) proxy = new LocalProxy();
+            ProxyConfig cfg = new ProxyConfig.Builder()
+                    .addProxyRule("127.0.0.1:" + proxy.port())
+                    .build();
+            ProxyController.getInstance().setProxyOverride(cfg, new android.os.Handler(android.os.Looper.getMainLooper())::post, then);
+        } catch (Exception e) {
+            then.run();
         }
     }
 
@@ -211,26 +230,6 @@ public class MainActivity extends Activity {
         Intent i = new Intent(this, PlaybackService.class);
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
         else startService(i);
-    }
-
-    private void startDnsProtection() {
-        Intent prepare = VpnService.prepare(this);
-        if (prepare != null) {
-            try {
-                startActivityForResult(prepare, REQ_VPN);
-            } catch (ActivityNotFoundException ignored) {
-            }
-        } else {
-            onActivityResult(REQ_VPN, RESULT_OK, null);
-        }
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_VPN && resultCode == RESULT_OK) {
-            startService(new Intent(this, DnsVpnService.class).setAction(DnsVpnService.ACTION_START));
-        }
     }
 
     private void requestNotificationPermission() {

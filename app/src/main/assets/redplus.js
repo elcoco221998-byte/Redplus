@@ -99,15 +99,19 @@
     var v = document.querySelector('video');
     if (v) hookVideo(v);
     var player = document.querySelector('.html5-video-player, #movie_player');
-    var adShowing = player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting'));
+    // Sólo se considera anuncio si el reproductor lo marca Y se ve la interfaz del anuncio.
+    // (Así nunca se adelanta un video normal.)
+    var adUi = document.querySelector(
+      '.ytp-ad-player-overlay, .ytp-ad-player-overlay-layout, .ytp-ad-text, .ytp-ad-preview-container, ' +
+      '.ytp-ad-module .ytp-ad-duration-remaining, .ad-simple-attributed-string, .ytm-ad-overlay, ytm-companion-ad-renderer');
+    var adShowing = player && player.classList.contains('ad-showing') && adUi;
     if (adShowing && v) {
       if (!v.muted) { v.muted = true; mutedByUs = true; }
-      try { v.playbackRate = 16; } catch (e) {}
-      if (isFinite(v.duration) && v.duration > 0) v.currentTime = v.duration;
+      // Los anuncios duran poco; nunca se adelanta algo de más de 3 minutos.
+      if (isFinite(v.duration) && v.duration > 0 && v.duration < 180) v.currentTime = v.duration;
     } else if (v && mutedByUs) {
       v.muted = false;
       mutedByUs = false;
-      try { v.playbackRate = 1; } catch (e) {}
     }
     var btns = document.querySelectorAll(
       '.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, ' +
