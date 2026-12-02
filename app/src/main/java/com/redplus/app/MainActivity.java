@@ -798,6 +798,11 @@ public class MainActivity extends Activity {
             @Override public void onTogglePlay() { togglePlay(); }
             @Override public void onSeek(double sec) { seekTo(sec); }
             @Override public void onSeekBy(int sec) { seek(sec); }
+            @Override public void onRetry() {
+                if (currentId.isEmpty()) return;
+                player.hideError();
+                loadPlayer(currentId, (int) (player.position() / 1000));
+            }
         });
     }
 
@@ -846,8 +851,50 @@ public class MainActivity extends Activity {
         root.post(() -> layoutPlayer(false));
     }
 
+    /** Quitar los anuncios del reproductor (si YouTube lo rechaza, se apaga para esta sesión). */
+    private volatile boolean pruneAds = true;
+    private volatile boolean loadOk;
+    private boolean retriedLoad;
+    private int loadGen;
+
+    private void handlePlayability(String status, String reason) {
+        Diag.log("YouTube: " + status + (reason.isEmpty() ? "" : " - " + reason));
+        if ("OK".equals(status) || currentId.isEmpty()) return;
+        if ("LIVE_STREAM_OFFLINE".equals(status)) { player.showError(reason.isEmpty() ? "Esta transmisión no ha empezado" : reason); return; }
+        retryOrFail(reason);
+    }
+
+    /** Primero reintenta sin quitar anuncios; si tampoco, muestra el motivo. */
+    private void retryOrFail(String reason) {
+        if (!retriedLoad) {
+            retriedLoad = true;
+            if (pruneAds) {
+                pruneAds = false;
+                Diag.log("reintento sin quitar anuncios del reproductor");
+            } else {
+                Diag.log("reintento");
+            }
+            loadPlayerInternal(currentId, (int) (player.position() / 1000));
+            return;
+        }
+        player.showError(reason == null || reason.isEmpty()
+                ? "YouTube no cargó el video." : "YouTube: " + reason);
+    }
+
     private void loadPlayer(final String id, final int startSec) {
-        Diag.log("cargar " + id + " t=" + startSec);
+        retriedLoad = false;
+        loadPlayerInternal(id, startSec);
+    }
+
+    private void loadPlayerInternal(final String id, final int startSec) {
+        Diag.log("cargar " + id + " t=" + startSec + (pruneAds ? "" : " (sin quitar anuncios)"));
+        loadOk = false;
+        final int gen = ++loadGen;
+        ui.postDelayed(() -> {
+            if (gen != loadGen || loadOk || mode == Mode.NONE || !id.equals(currentId)) return;
+            Diag.log("no arrancó en 20 s");
+            retryOrFail("");
+        }, 20_000);
         currentId = id;
         player.reset();
         final String url = "https://m.youtube.com/watch?v=" + id + (startSec > 0 ? "&t=" + startSec + "s" : "");
@@ -1121,9 +1168,21 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public boolean prune() { return pruneAds; }
+
+        @JavascriptInterface
+        public void onAd() { loadOk = true; }
+
+        @JavascriptInterface
+        public void onPlayability(String status, String reason) {
+            ui.post(() -> handlePlayability(status, reason));
+        }
+
+        @JavascriptInterface
         public void onTick(long posMs, long durMs, boolean isPlaying, boolean buffering) {
             ui.post(() -> {
                 player.onTick(posMs, durMs, isPlaying, buffering);
+                if (durMs > 0) loadOk = true;
                 checkMiniLive(posMs, isPlaying);
                 if (miniProgress != null) miniProgress.setProgress(durMs > 0 ? (int) (posMs * 1000 / durMs) : 0);
                 if (mode == Mode.MINI) updateMiniThumb();

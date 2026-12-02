@@ -80,8 +80,37 @@
 
   /* ---------- 2. Quitar anuncios de las respuestas del reproductor ---------- */
   var AD_KEYS = ['adPlacements', 'adSlots', 'playerAds'];
+  // Si YouTube rechaza el video con los anuncios quitados, la app recarga sin quitarlos
+  // (los anuncios que lleguen se siguen saltando y silenciando).
+  var PRUNE = true;
+  try { var b0 = bridge(); if (b0 && b0.prune) PRUNE = !!b0.prune(); } catch (e) {}
+  var playReported = '';
+  function reportPlayability(st, reason) {
+    var key = videoId() + '|' + st;
+    if (playReported === key) return;
+    playReported = key;
+    log('playability ' + st + ' ' + (reason || ''));
+    try { var b = bridge(); if (b && b.onPlayability) b.onPlayability(String(st), String(reason || '')); } catch (e) {}
+  }
+  function textOf(r) {
+    if (!r) return '';
+    if (r.simpleText) return r.simpleText;
+    if (r.runs) return r.runs.map(function (x) { return x.text; }).join('');
+    return '';
+  }
+  function checkPlayability(o) {
+    var ps = o && o.playabilityStatus;
+    if (!ps || !o.videoDetails) return;
+    var reason = ps.reason || '';
+    try {
+      var em = ps.errorScreen && ps.errorScreen.playerErrorMessageRenderer;
+      if (em) reason = textOf(em.reason) || reason;
+    } catch (e) {}
+    reportPlayability(ps.status || '?', reason);
+  }
   function strip(o, depth) {
-    if (!on('adblock', true)) return o;
+    try { if (o && depth === 0) { checkPlayability(o); if (o.playerResponse) checkPlayability(o.playerResponse); } } catch (e) {}
+    if (!on('adblock', true) || !PRUNE) return o;
     if (!o || typeof o !== 'object' || depth > 4) return o;
     for (var i = 0; i < AD_KEYS.length; i++) {
       if (AD_KEYS[i] in o) { try { delete o[AD_KEYS[i]]; } catch (e) {} }
@@ -350,6 +379,7 @@
       lastTick = now;
       try {
         var b = bridge();
+        if (b && isAd() && b.onAd) b.onAd();
         if (b && !isAd()) b.onTick(Math.floor(v.currentTime * 1000),
           Math.floor((isFinite(v.duration) ? v.duration : 0) * 1000),
           !v.paused, !v.paused && v.readyState < 3);
@@ -357,8 +387,15 @@
     }
   }
 
+  function domError() {
+    var e = document.querySelector('.ytp-error .ytp-error-content-wrap-reason, ytm-player-error-message-renderer, .player-error-message-container, .ytp-error-content');
+    var t = e && e.textContent ? e.textContent.trim() : '';
+    if (t) reportPlayability('DOM_ERROR', t.slice(0, 200));
+  }
+  var domErrAt = 0;
   function tick() {
     addCss();
+    if (on('player', false) && Date.now() - domErrAt > 1000) { domErrAt = Date.now(); try { domError(); } catch (e) {} }
     var v = document.querySelector('video');
     if (on('player', false)) playerTick(v);
     if (!v) return;

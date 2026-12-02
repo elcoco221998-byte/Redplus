@@ -35,9 +35,11 @@ public class PlayerView extends FrameLayout {
         void onTogglePlay();
         void onSeek(double seconds);
         void onSeekBy(int seconds);
+        default void onRetry() { }
     }
 
     RedWebView web;
+    private TextView errorText;
     private final FrameLayout controls;
     private final ImageView playBtn, fullBtn, downBtn;
     private final SeekBar seek;
@@ -80,6 +82,16 @@ public class PlayerView extends FrameLayout {
         seekHint.setBackground(hb);
         seekHint.setVisibility(GONE);
         addView(seekHint, new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+        // Mensaje cuando YouTube no deja reproducir (la página está oculta, así que lo mostramos nosotros).
+        errorText = new TextView(c);
+        errorText.setTextColor(Color.WHITE);
+        errorText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        errorText.setGravity(Gravity.CENTER);
+        errorText.setPadding(dp(24), dp(12), dp(24), dp(12));
+        errorText.setBackgroundColor(0xE6000000);
+        errorText.setVisibility(GONE);
+        addView(errorText, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // ---- Controles ----
         controls = new FrameLayout(c);
@@ -150,6 +162,7 @@ public class PlayerView extends FrameLayout {
 
             @Override public boolean onSingleTapConfirmed(MotionEvent e) {
                 if (mini) { if (listener != null) listener.onExpand(); }
+                else if (errorText.getVisibility() == VISIBLE) { if (listener != null) listener.onRetry(); }
                 else showControls(controls.getVisibility() != VISIBLE);
                 return true;
             }
@@ -241,6 +254,7 @@ public class PlayerView extends FrameLayout {
     }
 
     void onTick(long pos, long dur, boolean isPlaying, boolean isBuffering) {
+        if (dur > 0 && errorText.getVisibility() == VISIBLE) hideError();
         posMs = pos;
         durMs = dur;
         if (playing != isPlaying) {
@@ -258,7 +272,17 @@ public class PlayerView extends FrameLayout {
         }
     }
 
+    void showError(String msg) {
+        errorText.setText(msg + "\n\nToca para reintentar");
+        errorText.setVisibility(VISIBLE);
+        buffering.setVisibility(GONE);
+        showControls(false);
+    }
+
+    void hideError() { errorText.setVisibility(GONE); }
+
     void reset() {
+        hideError();
         onTick(0, 0, false, true);
         showControls(false);
     }
