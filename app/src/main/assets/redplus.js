@@ -124,6 +124,7 @@
     return a ? a.textContent.trim() : '';
   }
   function report(v) {
+    if (!videoId() && !on('mini', false)) return; // ignora vistas previas del inicio
     try {
       var b = bridge();
       if (b) b.onState(!v.paused, title(), author(), videoId(),
@@ -142,7 +143,7 @@
     });
     // Si el sistema pausa el video estando en segundo plano (y no fue el usuario), lo reanudamos.
     v.addEventListener('pause', function () {
-      if (window.__redplusBg && !window.__redplusUserPaused && !v.ended) {
+      if (window.__redplusBg && !window.__redplusUserPaused && !v.ended && (videoId() || on('mini', false))) {
         setTimeout(function () { if (v.paused && !window.__redplusUserPaused) v.play().catch(function () {}); }, 400);
       }
     });
@@ -200,9 +201,37 @@
   }
 
   /* ---------- Bucle principal ---------- */
+  /* ---------- 7. Mini reproductor ---------- */
+  var lastHref = location.href, lastId = '', lastPos = 0, lastPlayAt = 0, lastTitle = '';
+  var miniStarted = false;
+  function miniTick(v) {
+    if (on('mini', false)) {
+      // Dentro de la ventanita: sólo el video, ocupando todo, y que arranque solo.
+      document.documentElement.classList.add('redplus-pip');
+      if (v && !miniStarted && v.readyState >= 2) {
+        miniStarted = true;
+        if (v.paused) v.play().catch(function () {});
+      }
+      return;
+    }
+    var id = videoId();
+    if (v && id && !v.paused && !isAd()) {
+      lastId = id; lastPos = v.currentTime; lastPlayAt = Date.now(); lastTitle = title();
+    }
+    if (location.href !== lastHref) {
+      lastHref = location.href;
+      // Salimos de un video que estaba sonando hace un momento y no entramos a otro.
+      if (!id && lastId && Date.now() - lastPlayAt < 2500 && on('miniplayer', true)) {
+        try { bridge() && bridge().onLeaveWatch(lastId, lastPos, lastTitle); } catch (e) {}
+        lastId = '';
+      }
+    }
+  }
+
   function tick() {
     addCss();
     var v = document.querySelector('video');
+    miniTick(v);
     if (!v) return;
     hookVideo(v);
     skipAds(v);

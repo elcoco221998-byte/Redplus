@@ -131,7 +131,7 @@ public class MainActivity extends Activity {
 
         // Mantiene el proceso del reproductor con prioridad alta aunque la pantalla esté apagada.
         webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
-        webView.addJavascriptInterface(new Bridge(), "RedPlusBridge");
+        webView.addJavascriptInterface(new Bridge(false), "RedPlusBridge");
 
         documentStartSupported = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
         if (documentStartSupported) {
@@ -204,7 +204,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
-        runJs("window.__redplusSetBg&&window.__redplusSetBg(false)");
+        allJs("window.__redplusSetBg&&window.__redplusSetBg(false)");
     }
 
     // IMPORTANTE: no llamamos webView.onPause()/pauseTimers() para que el audio siga
@@ -219,13 +219,17 @@ public class MainActivity extends Activity {
     protected void onStop() {
         super.onStop();
         // Avisa al script que estamos en segundo plano: si algo pausa el video, se reanuda solo.
-        runJs("window.__redplusSetBg&&window.__redplusSetBg(true)");
+        allJs("window.__redplusSetBg&&window.__redplusSetBg(true)");
     }
 
     @Override
     protected void onDestroy() {
         if (instance == this) instance = null;
         stopService(new Intent(this, PlaybackService.class));
+        if (mini != null) {
+            mini.destroy();
+            mini = null;
+        }
         if (webView != null) {
             webView.destroy();
             webView = null;
@@ -261,14 +265,31 @@ public class MainActivity extends Activity {
     @Override
     public void onPictureInPictureModeChanged(boolean inPip, Configuration newConfig) {
         super.onPictureInPictureModeChanged(inPip, newConfig);
-        if (customView == null) runJs("window.__redplusPip&&window.__redplusPip(" + inPip + ")");
+        if (customView == null) mainJs("window.__redplusPip&&window.__redplusPip(" + inPip + ")");
     }
 
     // ---------------- Control del reproductor ----------------
 
+    /** Ejecuta JS en el reproductor activo (el mini reproductor si está abierto). */
     void runJs(final String js) {
         runOnUiThread(() -> {
+            WebView w = mini != null ? mini : webView;
+            if (w != null) w.evaluateJavascript(js, null);
+        });
+    }
+
+    /** Ejecuta JS en la página principal. */
+    private void mainJs(final String js) {
+        runOnUiThread(() -> {
             if (webView != null) webView.evaluateJavascript(js, null);
+        });
+    }
+
+    /** Ejecuta JS en ambas vistas (página principal y mini reproductor). */
+    private void allJs(final String js) {
+        runOnUiThread(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+            if (mini != null) mini.evaluateJavascript(js, null);
         });
     }
 
@@ -291,23 +312,231 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void pushConfig() {
-        String js = String.format(Locale.US,
-                "window.__redplusCfg={adblock:%b,sponsorblock:%b,loop:%b,speed:%s};" +
+    private String configJs(boolean forMini) {
+        return String.format(Locale.US,
+                "window.__redplusCfg={adblock:%b,sponsorblock:%b,loop:%b,speed:%s,mini:%b,miniplayer:%b};" +
                         "window.__redplusSetCfg&&window.__redplusSetCfg(window.__redplusCfg);",
                 prefs.getBoolean("adblock", true), prefs.getBoolean("sponsorblock", true),
-                prefs.getBoolean("loop", false), Float.toString(prefs.getFloat("speed", 1f)));
-        runJs(js);
+                prefs.getBoolean("loop", false), Float.toString(prefs.getFloat("speed", 1f)),
+                forMini, prefs.getBoolean("miniplayer", true));
+    }
+
+    private void pushConfig() {
+        mainJs(configJs(false));
+        if (mini != null) {
+            final String js = configJs(true);
+            runOnUiThread(() -> { if (mini != null) mini.evaluateJavascript(js, null); });
+        }
     }
 
     private class Bridge {
+        private final boolean isMini;
+
+        Bridge(boolean isMini) { this.isMini = isMini; }
+
         @JavascriptInterface
         public void onState(boolean isPlaying, String title, String author, String id, long durationMs, long positionMs) {
+            if (isMini) {
+                runOnUiThread(() -> {
+                    if (mini == null) return;
+                    miniPlaying = isPlaying;
+                    miniPlay.setImageResource(isPlaying ? R.drawable.ic_pause : R.drawable.ic_play);
+                    if (title != null && !title.isEmpty()) miniTitle.setText(title);
+                });
+            } else if (isPlaying && id != null && !id.isEmpty() && mini != null) {
+                // Se abrió otro video en la página: el mini reproductor se cierra.
+                runOnUiThread(MainActivity.this::closeMini);
+            }
             playing = isPlaying;
             videoId = id == null ? "" : id;
             videoTitle = title == null ? "" : title;
             PlaybackService.updateState(MainActivity.this, isPlaying, title, author, videoId, durationMs, positionMs);
         }
+
+        /** La página principal salió de un video que se estaba reproduciendo. */
+        @JavascriptInterface
+        public void onLeaveWatch(String id, double position, String title) {
+            if (isMini || id == null || id.isEmpty()) return;
+            if (!prefs.getBoolean("miniplayer", true)) return;
+            runOnUiThread(() -> openMini(id, position, title));
+        }
+    }
+
+    // ---------------- Mini reproductor ----------------
+
+    private RedWebView mini;
+    private FrameLayout miniCard;
+    private TextView miniTitle;
+    private ImageView miniPlay;
+    private String miniId = "";
+    private boolean miniPlaying;
+
+    @SuppressLint({"SetJavaScriptEnabled", "ClickableViewAccessibility"})
+    private void openMini(String id, double position, String title) {
+        if (mini != null && id.equals(miniId)) return;
+        closeMini();
+        // Pausa el video de la página principal para que no suenen dos a la vez.
+        mainJs("window.__redplusPause&&window.__redplusPause()");
+
+        miniId = id;
+        int w = Math.min(root.getWidth(), root.getHeight()) * 56 / 100;
+        if (w <= 0) w = dp(220);
+        int vh = w * 9 / 16;
+        int barH = dp(44);
+
+        miniCard = new FrameLayout(this);
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(0xFF212121);
+        cardBg.setCornerRadius(dp(12));
+        miniCard.setBackground(cardBg);
+        miniCard.setClipToOutline(true);
+        miniCard.setElevation(dp(12));
+
+        mini = new RedWebView(this);
+        mini.setBackgroundColor(Color.BLACK);
+        WebSettings ms = mini.getSettings();
+        ms.setJavaScriptEnabled(true);
+        ms.setDomStorageEnabled(true);
+        ms.setMediaPlaybackRequiresUserGesture(false);
+        ms.setUserAgentString(webView.getSettings().getUserAgentString());
+        CookieManager.getInstance().setAcceptThirdPartyCookies(mini, true);
+        mini.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+        mini.addJavascriptInterface(new Bridge(true), "RedPlusBridge");
+        final String cfg = configJs(true);
+        if (documentStartSupported) {
+            WebViewCompat.addDocumentStartJavaScript(mini, cfg + injectJs, Collections.singleton("*"));
+        }
+        mini.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                if (adblock && isBlocked(request.getUrl())) {
+                    return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                }
+                return super.shouldInterceptRequest(view, request);
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return !isYouTubeOrGoogle(request.getUrl().getHost());
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                view.evaluateJavascript(cfg, null);
+                if (!documentStartSupported) view.evaluateJavascript(injectJs, null);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                view.evaluateJavascript(cfg + injectJs, null);
+            }
+        });
+        miniCard.addView(mini, new FrameLayout.LayoutParams(w, vh, Gravity.TOP));
+
+        // Capa transparente encima del video: tocar = ampliar, arrastrar = mover.
+        View touch = new View(this);
+        miniCard.addView(touch, new FrameLayout.LayoutParams(w, vh, Gravity.TOP));
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(12), 0, dp(4), 0);
+        miniTitle = new TextView(this);
+        miniTitle.setText(title == null ? "" : title);
+        miniTitle.setTextColor(0xFFF1F1F1);
+        miniTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        miniTitle.setSingleLine(true);
+        miniTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        bar.addView(miniTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        miniPlay = miniButton(R.drawable.ic_pause);
+        miniPlay.setOnClickListener(v -> runJs("window.__redplusToggle&&window.__redplusToggle()"));
+        bar.addView(miniPlay, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        ImageView close = miniButton(R.drawable.ic_close);
+        close.setOnClickListener(v -> closeMini());
+        bar.addView(close, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(w, barH, Gravity.TOP);
+        blp.topMargin = vh;
+        miniCard.addView(bar, blp);
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w, vh + barH, Gravity.BOTTOM | Gravity.END);
+        lp.setMargins(0, 0, dp(10), dp(72));
+        root.addView(miniCard, lp);
+        if (splash != null) splash.bringToFront();
+
+        touch.setOnTouchListener(new View.OnTouchListener() {
+            float dx, dy, sx, sy;
+            boolean moved;
+
+            @Override
+            public boolean onTouch(View v, android.view.MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case android.view.MotionEvent.ACTION_DOWN:
+                        dx = miniCard.getX() - e.getRawX();
+                        dy = miniCard.getY() - e.getRawY();
+                        sx = e.getRawX();
+                        sy = e.getRawY();
+                        moved = false;
+                        return true;
+                    case android.view.MotionEvent.ACTION_MOVE:
+                        if (Math.abs(e.getRawX() - sx) > dp(8) || Math.abs(e.getRawY() - sy) > dp(8)) moved = true;
+                        if (moved) {
+                            miniCard.setX(Math.max(0, Math.min(root.getWidth() - miniCard.getWidth(), e.getRawX() + dx)));
+                            miniCard.setY(Math.max(0, Math.min(root.getHeight() - miniCard.getHeight(), e.getRawY() + dy)));
+                        }
+                        return true;
+                    case android.view.MotionEvent.ACTION_UP:
+                        if (!moved) expandMini();
+                        return true;
+                }
+                return false;
+            }
+        });
+
+        miniCard.setAlpha(0f);
+        miniCard.setScaleX(0.85f);
+        miniCard.setScaleY(0.85f);
+        miniCard.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(220).start();
+
+        int t = (int) Math.max(0, Math.floor(position));
+        mini.loadUrl("https://m.youtube.com/watch?v=" + id + (t > 0 ? "&t=" + t + "s" : ""));
+    }
+
+    private ImageView miniButton(int icon) {
+        ImageView b = new ImageView(this);
+        b.setImageResource(icon);
+        b.setPadding(dp(8), dp(8), dp(8), dp(8));
+        android.util.TypedValue tv = new android.util.TypedValue();
+        getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true);
+        b.setBackgroundResource(tv.resourceId);
+        return b;
+    }
+
+    /** Toca el mini reproductor: el video vuelve a la pantalla grande en el mismo segundo. */
+    private void expandMini() {
+        if (mini == null) return;
+        final String id = miniId;
+        mini.evaluateJavascript("(function(){var v=document.querySelector('video');return v?v.currentTime:0})()", r -> {
+            double pos = 0;
+            try { pos = Double.parseDouble(r); } catch (Exception ignored) { }
+            closeMini();
+            int t = (int) Math.max(0, Math.floor(pos));
+            webView.loadUrl("https://m.youtube.com/watch?v=" + id + (t > 0 ? "&t=" + t + "s" : ""));
+        });
+    }
+
+    void closeMini() {
+        if (mini == null) return;
+        final FrameLayout card = miniCard;
+        final RedWebView w = mini;
+        mini = null;
+        miniCard = null;
+        miniId = "";
+        miniPlaying = false;
+        w.evaluateJavascript("window.__redplusPause&&window.__redplusPause()", null);
+        card.animate().alpha(0f).scaleX(0.85f).scaleY(0.85f).setDuration(180).withEndAction(() -> {
+            root.removeView(card);
+            w.destroy();
+        }).start();
     }
 
     // ---------------- Interfaz ----------------

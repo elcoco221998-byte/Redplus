@@ -36,6 +36,7 @@ public class SettingsActivity extends AppCompatActivity {
         bindSwitch(R.id.row_adblock, R.id.sw_adblock, "adblock", true);
         bindSwitch(R.id.row_sponsor, R.id.sw_sponsor, "sponsorblock", true);
         bindSwitch(R.id.row_loop, R.id.sw_loop, "loop", false);
+        bindSwitch(R.id.row_mini, R.id.sw_mini, "miniplayer", true);
 
         findViewById(R.id.row_speed).setOnClickListener(v -> chooseSpeed());
         findViewById(R.id.row_bg).setOnClickListener(v -> chooseBgMode());
