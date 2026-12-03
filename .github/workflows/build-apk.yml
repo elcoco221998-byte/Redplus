@@ -2,7 +2,13 @@ name: Build APKs
 on:
   push:
     branches: ['**']
+    tags: ['shield-v*']
   workflow_dispatch:
+
+# Hace falta para poder publicar la release con la APK adjunta.
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -26,3 +32,35 @@ jobs:
         with:
           name: Shield-navegador-apk
           path: browser/build/outputs/apk/release/browser-release.apk
+
+      # Al empujar una etiqueta shield-v* se publica la APK como release, con
+      # enlace directo: se instala desde el celular sin iniciar sesion ni
+      # descomprimir nada.
+      - name: Preparar APK para la release
+        if: startsWith(github.ref, 'refs/tags/shield-v')
+        run: cp browser/build/outputs/apk/release/browser-release.apk Shield-${{ github.ref_name }}.apk
+
+      - name: Publicar release
+        if: startsWith(github.ref, 'refs/tags/shield-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          name: Shield ${{ github.ref_name }}
+          tag_name: ${{ github.ref_name }}
+          body: |
+            Navegador liviano con anti-fingerprint nativo (sin extensiones).
+
+            **Firmada con la clave de depuracion**, porque `keystore.properties`
+            no esta en el repositorio. Instala y funciona; si mas adelante la
+            firmas con la clave Zeus28, habra que desinstalar esta antes.
+
+            Que trae: farbling por sitio en canvas, WebGL, audio y medidas de
+            texto; datos del aparato y lista de plugins iguales para todos;
+            pantalla y reloj cuantizados; fuentes limitadas; sin fuga de IP por
+            WebRTC; blindaje tambien dentro de los Workers; bloqueo de anuncios,
+            rastreadores y servicios de huella; cookies de terceros bloqueadas;
+            DoH opcional; pestañas privadas y pagina de autodiagnostico
+            (menu > Comprobar mi huella).
+
+            Detalles y limitaciones: [browser/README.md](https://github.com/elcoco221998-byte/Redplus/blob/${{ github.sha }}/browser/README.md)
+          files: Shield-${{ github.ref_name }}.apk
