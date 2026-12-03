@@ -9,6 +9,7 @@
     <!-- El navegador no pide cámara, micrófono ni ubicación: esas APIs se niegan desde el código. -->
 
     <application
+        android:name=".App"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_rules"
         android:icon="@mipmap/ic_launcher"

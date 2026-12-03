@@ -23,6 +23,7 @@ final class Prefs {
     static final String CLEAR_ON_EXIT = "clear_on_exit";
     static final String FORCE_TZ = "force_tz";
     static final String SHIELD_WORKERS = "shield_workers";
+    static final String FORCE_EN = "force_en";
 
     // Cada interruptor fino puede apagarse aparte si un sitio se rompe.
     static final String F_CANVAS = "f_canvas";
@@ -57,7 +58,7 @@ final class Prefs {
                 return sp.getBoolean(key, true);
             // Apagados de fabrica: rompen sitios o mandan datos afuera.
             case THIRD_PARTY_COOKIES: case SAFE_BROWSING: case F_WEBRTC_HARD:
-            case DOH: case CLEAR_ON_EXIT:
+            case DOH: case CLEAR_ON_EXIT: case FORCE_EN:
                 return sp.getBoolean(key, false);
             // Dependen del nivel.
             case FORCE_TZ: case SHIELD_WORKERS:

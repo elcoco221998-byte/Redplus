@@ -81,6 +81,8 @@ public class SettingsActivity extends AppCompatActivity {
         header("Identidad");
         sw(Prefs.ROTATE_SALT, "Identidad nueva en cada arranque",
                 "Al abrir el navegador cambian todas las huellas. Si lo apagas, son estables (más compatible, menos privado).");
+        sw(Prefs.FORCE_EN, "Pedir las páginas en inglés (en-US)",
+                "La cabecera Accept-Language la pone el WebView con el idioma del teléfono y no hay forma de cambiarla después. Si el tuyo es poco común (es-US, por ejemplo), te señala en cada petición. Con esto el navegador se presenta como en-US, la cabecera más común que hay. Las webs se verán en inglés. Hay que cerrar y abrir la app.");
         sw(Prefs.SPOOF_UA, "User-Agent de Chrome normal",
                 "El WebView manda el modelo exacto del teléfono y la marca \"wv\". Se sustituye por el User-Agent reducido de Chrome, idéntico para todos.");
 
@@ -106,7 +108,8 @@ public class SettingsActivity extends AppCompatActivity {
                 + "no coincidir con el User-Agent que declaramos.\n"
                 + "• Huella de TLS y de HTTP/2 (JA3/JA4): la pone la pila de red del "
                 + "sistema.\n"
-                + "• Accept-Language: la cabecera sale del idioma del teléfono.\n"
+                + "• Accept-Language: sale del idioma del teléfono, pero se puede "
+                + "igualar a en-US con la opción de arriba.\n"
                 + "• Tu dirección IP: para eso hace falta VPN o Tor, no un navegador.\n\n"
                 + "Para cerrar también esas capas hay que compilar un Chromium "
                 + "propio con los parches dentro del motor; eso no se puede hacer "

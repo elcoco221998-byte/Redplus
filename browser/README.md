@@ -52,6 +52,7 @@ usuarios**, porque ahí lo que protege es parecerse a la mayoría.
 | Batería, mandos, voces | Desactivados en nivel agresivo. |
 | User-Agent | El del WebView lleva el modelo exacto del teléfono y la marca `wv`. Se sustituye por el UA reducido de Chrome en Android, idéntico para todos los aparatos. |
 | Red | Bloqueo de anuncios, rastreadores y servicios de huella (FingerprintJS, iovation, ThreatMetrix…) antes de que se descarguen; cookies de terceros bloqueadas; DNS cifrado (DoH) opcional solo para este navegador, sin VPN. |
+| Lista de bloqueo | Lista interna escrita a mano (~130 dominios) más la lista unificada de [StevenBlack](https://github.com/StevenBlack/hosts), que la compilación descarga y **empaqueta dentro de la APK**: no se descarga desde el teléfono, porque eso le avisaría a un servidor cada vez que abres el navegador. |
 
 ### Camuflaje
 
@@ -68,7 +69,10 @@ una app no se pueden tocar.
 - **Client Hints** (`Sec-CH-UA`): los manda el propio WebView y pueden no
   coincidir con el User-Agent declarado.
 - **Huella de TLS y HTTP/2** (JA3/JA4): la pone la pila de red del sistema.
-- **`Accept-Language`**: sale del idioma del teléfono.
+- **`Accept-Language`**: la pone el WebView con el idioma del proceso. No hay
+  API para cambiarla, pero fijando el idioma del proceso antes de crear el
+  primer WebView se consigue que mande `en-US` (opción *Pedir las páginas en
+  inglés*). Medido con Cover Your Tracks, un `es-US` señala bastante.
 - **Tu dirección IP**: para eso hacen falta VPN o Tor, no un navegador.
 
 Cerrar también esas capas exige compilar un Chromium propio con los parches

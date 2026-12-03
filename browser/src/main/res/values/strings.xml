@@ -30,4 +30,5 @@
     <string name="no_doc_start">Atención: la versión de Android System WebView de este teléfono no admite inyección antes de los scripts de la página. El blindaje queda incompleto; actualiza Android System WebView desde Play Store.</string>
     <string name="downloading">Descargando…</string>
     <string name="blocked_summary">%1$d anuncios y rastreadores · %2$d scripts de huella</string>
+    <string name="blocklist_size">Lista de bloqueo: %1$d dominios</string>
 </resources>

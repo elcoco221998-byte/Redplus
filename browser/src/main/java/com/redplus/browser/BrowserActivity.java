@@ -498,6 +498,8 @@ public class BrowserActivity extends AppCompatActivity {
         StringBuilder msg = new StringBuilder();
         msg.append(getString(R.string.shield)).append(": ").append(names[prefs.level()]).append('\n');
         msg.append(getString(R.string.blocked_summary, filter.adCount(), filter.fpCount())).append('\n');
+        int listSize = Blocklist.bigSize();
+        if (listSize > 0) msg.append(getString(R.string.blocklist_size, listSize)).append('\n');
         if (!ShieldEngine.canInjectAtStart()) msg.append('\n').append(getString(R.string.no_doc_start));
 
         new AlertDialog.Builder(this)

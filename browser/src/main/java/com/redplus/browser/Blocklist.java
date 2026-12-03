@@ -1,5 +1,11 @@
 package com.redplus.browser;
 
+import android.content.Context;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
@@ -74,6 +80,54 @@ final class Blocklist {
             "iovation.js", "tmx.js", "canvasfp"
     };
 
+    /**
+     * Lista grande (formato hosts) empaquetada en la APK. Las ~130 entradas
+     * escritas a mano de aqui abajo se quedan corchas frente a los miles de
+     * dominios que usan los rastreadores de verdad. Se carga en segundo plano
+     * para no retrasar el arranque; hasta que termina manda la lista interna.
+     *
+     * Va dentro de la APK a proposito: descargarla al vuelo significaria
+     * anunciarle a un servidor cada vez que abres el navegador.
+     */
+    private static volatile Set<String> big;
+
+    static void loadBigListAsync(final Context ctx) {
+        if (big != null) return;
+        final Context app = ctx.getApplicationContext();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                Set<String> out = new HashSet<>(1 << 17);
+                try (InputStream in = app.getAssets().open("hosts.txt");
+                     BufferedReader r = new BufferedReader(
+                             new InputStreamReader(in, StandardCharsets.UTF_8), 1 << 16)) {
+                    String line;
+                    while ((line = r.readLine()) != null) {
+                        if (line.isEmpty() || line.charAt(0) == '#') continue;
+                        int sp = line.indexOf(' ');
+                        if (sp < 0) sp = line.indexOf('\t');
+                        String host = (sp < 0 ? line : line.substring(sp + 1)).trim();
+                        int c = host.indexOf('#');
+                        if (c >= 0) host = host.substring(0, c).trim();
+                        if (host.isEmpty() || host.indexOf('.') < 0) continue;
+                        if (host.equals("localhost") || host.endsWith(".localdomain")) continue;
+                        if (host.startsWith("www.")) host = host.substring(4);
+                        out.add(host.toLowerCase());
+                    }
+                } catch (Throwable ignored) {
+                    // Sin lista empaquetada: sigue valiendo la interna.
+                }
+                if (!out.isEmpty()) big = out;
+            }
+        }, "blocklist").start();
+    }
+
+    /** Cuantos dominios tiene la lista grande ya cargada (0 si aun no esta). */
+    static int bigSize() {
+        Set<String> b = big;
+        return b == null ? 0 : b.size();
+    }
+
     private final Set<String> ads = set(ADS);
     private final Set<String> fp = set(FINGERPRINT);
     private final Set<String> antibot = set(ANTIBOT);
@@ -98,7 +152,11 @@ final class Blocklist {
         }
     }
 
-    boolean isAd(String host) { return matches(ads, host); }
+    boolean isAd(String host) {
+        if (matches(ads, host)) return true;
+        Set<String> b = big;
+        return b != null && matches(b, host);
+    }
 
     boolean isFingerprinter(String host, boolean aggressive) {
         if (matches(fp, host)) return true;

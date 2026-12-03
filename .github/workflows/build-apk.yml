@@ -23,6 +23,19 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
+      # Lista de bloqueo grande, empaquetada DENTRO de la APK. No se descarga
+      # desde el telefono a proposito: eso le avisaria a un servidor cada vez
+      # que abres el navegador. Si la descarga falla, la app sigue con su lista
+      # interna y la compilacion no se rompe.
+      - name: Descargar lista de bloqueo
+        run: |
+          mkdir -p browser/src/main/assets
+          curl -fsSL --retry 3 --max-time 120 \
+            -o browser/src/main/assets/hosts.txt \
+            https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts \
+            || echo "# descarga fallida: vale la lista interna" > browser/src/main/assets/hosts.txt
+          echo "dominios en la lista: $(grep -c '^0\.0\.0\.0' browser/src/main/assets/hosts.txt || echo 0)"
+
       - run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon
       - uses: actions/upload-artifact@v4
         with:

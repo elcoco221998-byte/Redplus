@@ -7,3 +7,6 @@ local.properties
 keystore/
 keystore.properties
 release/
+
+# Lista de bloqueo: la baja la compilacion, no se versiona.
+browser/src/main/assets/hosts.txt
