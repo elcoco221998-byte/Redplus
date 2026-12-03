@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Inicio</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; padding:28px 22px; background:#101114; color:#ECEDEE;
+         font:16px/1.5 system-ui,-apple-system,Roboto,sans-serif; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  h1 span { color:#4CC2A0; }
+  p.sub { color:#9BA1A8; font-size:13px; margin:0 0 26px; }
+  .card { background:#1B1D22; border-radius:14px; padding:16px 18px; margin-bottom:14px; }
+  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em;
+             color:#4CC2A0; margin:0 0 10px; }
+  ul { margin:0; padding-left:18px; color:#C8CCD0; font-size:14px; }
+  li { margin-bottom:7px; }
+  code { background:#24272E; padding:1px 5px; border-radius:4px; font-size:13px; }
+</style>
+</head>
+<body>
+  <h1>Shield <span>·</span> navegador</h1>
+  <p class="sub">Escribe arriba para buscar o abrir una dirección.</p>
+
+  <div class="card">
+    <h2>Blindaje activo</h2>
+    <ul>
+      <li>Canvas, WebGL y audio devuelven valores con ruido propio de cada sitio.</li>
+      <li>Núcleos, RAM, pantalla, fuentes y plugins: iguales para todos los usuarios.</li>
+      <li>Anuncios, rastreadores y servicios de huella: bloqueados antes de descargarse.</li>
+      <li>Nada de cámara, micrófono ni ubicación: se niegan sin preguntar.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>Cómo comprobarlo</h2>
+    <ul>
+      <li>Menú <code>⋮</code> › <b>Comprobar mi huella</b>: mide tu huella ahora mismo.</li>
+      <li>Menú <code>⋮</code> › <b>Cambiar identidad</b>: todas las huellas pasan a ser otras.</li>
+      <li>El mismo sitio siempre ve la misma huella (si cambiara en cada visita, cantarías).</li>
+      <li>Dos sitios distintos ven huellas distintas: no pueden cruzarte entre ellos.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>El escudo de la barra</h2>
+    <ul>
+      <li>Toca el escudo para ver el nivel y lo bloqueado en esta página.</li>
+      <li>Si una web se rompe, en Ajustes puedes apagar solo la protección que estorba.</li>
+    </ul>
+  </div>
+</body>
+</html>

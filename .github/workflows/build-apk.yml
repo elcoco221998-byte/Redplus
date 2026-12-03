@@ -1,4 +1,4 @@
-name: Build RedPlus APK
+name: Build APKs
 on:
   push:
     branches: ['**']
@@ -18,3 +18,7 @@ jobs:
         with:
           name: RedPlus-apk
           path: app/build/outputs/apk/release/app-release.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Shield-navegador-apk
+          path: browser/build/outputs/apk/release/browser-release.apk

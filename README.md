@@ -17,6 +17,13 @@ Hecho por **Zeus28**. La APK se genera con GitHub Actions (artefacto `RedPlus-ap
 | Mini reproductor | Si sales de un video que se está reproduciendo para buscar otro, sigue sonando en una ventanita (arrastrable). Tócala para volver al video en el mismo segundo; ⏸/▶ y ✕ en la barra. |
 | Ajustes (mantén pulsado el ícono › Ajustes, o desde la notificación) | Temporizador de apagado, velocidad 0.5x–2x, repetir video, SponsorBlock (salta patrocinios, autopromoción y recordatorios de suscripción), ventana flotante (PiP) o solo audio al salir, YouTube Music, compartir, estadísticas de anuncios bloqueados. |
 
+## Shield (navegador aparte)
+
+En este mismo repositorio hay un segundo proyecto: **Shield**, un navegador
+liviano con anti-fingerprint nativo (sin extensiones), en `browser/`.
+Ver [browser/README.md](browser/README.md). Su APK sale del mismo workflow como
+artefacto `Shield-navegador-apk`.
+
 ## Instalación
 
 1. Descarga `RedPlus.apk` en el celular y ábrelo (permite "instalar apps desconocidas").

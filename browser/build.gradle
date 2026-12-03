@@ -1,0 +1,55 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Misma firma propia que RedPlus. keystore.properties y la clave NO están en el repositorio.
+def keystorePropsFile = rootProject.file('keystore.properties')
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) keystoreProps.load(new FileInputStream(keystorePropsFile))
+
+android {
+    namespace 'com.redplus.browser'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.redplus.browser'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0.0'
+        resourceConfigurations += ['es', 'en']
+    }
+
+    signingConfigs {
+        zeus28 {
+            if (keystorePropsFile.exists()) {
+                storeFile rootProject.file(keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig keystorePropsFile.exists() ? signingConfigs.zeus28 : signingConfigs.debug
+        }
+    }
+
+    packagingOptions {
+        resources.excludes += ['META-INF/*.version', 'DebugProbesKt.bin', 'kotlin-tooling-metadata.json']
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'com.google.android.material:material:1.12.0'
+}

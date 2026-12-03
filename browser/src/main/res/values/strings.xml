@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Shield</string>
+    <string name="omnibox_hint">Buscar o escribir dirección</string>
+    <string name="shield">Blindaje</string>
+    <string name="menu">Menú</string>
+    <string name="close">Cerrar</string>
+    <string name="tabs">Pestañas</string>
+    <string name="new_tab_short">+ Nueva</string>
+    <string name="new_private_short">+ Privada</string>
+    <string name="settings">Ajustes</string>
+
+    <string name="new_tab">Nueva pestaña</string>
+    <string name="new_private_tab">Nueva pestaña privada</string>
+    <string name="reload">Recargar</string>
+    <string name="share">Compartir</string>
+    <string name="desktop_site">Versión de escritorio</string>
+    <string name="diagnostics">Comprobar mi huella</string>
+    <string name="clear_data">Borrar datos de navegación</string>
+    <string name="rotate_identity">Cambiar identidad ahora</string>
+    <string name="exit">Salir</string>
+
+    <string name="level_off">Apagado</string>
+    <string name="level_balanced">Equilibrado</string>
+    <string name="level_aggressive">Agresivo</string>
+
+    <string name="private_tab_notice">Pestaña privada: no se guarda en el historial y las cookies se borran al cerrar la última. El operador de red y los sitios siguen viendo el tráfico.</string>
+    <string name="data_cleared">Datos borrados</string>
+    <string name="identity_rotated">Identidad nueva. Recarga los sitios abiertos para que la vean.</string>
+    <string name="no_doc_start">Atención: la versión de Android System WebView de este teléfono no admite inyección antes de los scripts de la página. El blindaje queda incompleto; actualiza Android System WebView desde Play Store.</string>
+    <string name="downloading">Descargando…</string>
+    <string name="blocked_summary">%1$d anuncios y rastreadores · %2$d scripts de huella</string>
+</resources>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#FF101114</color>
+    <color name="surface">#FF1B1D22</color>
+    <color name="surface2">#FF24272E</color>
+    <color name="text">#FFECEDEE</color>
+    <color name="text_dim">#FF9BA1A8</color>
+    <color name="accent">#FF4CC2A0</color>
+    <color name="accent_dim">#FF2E7D68</color>
+    <color name="warn">#FFE4A33A</color>
+    <color name="danger">#FFE05A5A</color>
+    <color name="launcher_bg">#FF101114</color>
+</resources>

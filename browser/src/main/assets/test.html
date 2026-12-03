@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Comprobar mi huella</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; padding:20px 16px 48px; background:#101114; color:#ECEDEE;
+         font:15px/1.45 system-ui,-apple-system,Roboto,sans-serif; }
+  h1 { font-size:20px; margin:0 0 2px; }
+  p.sub { color:#9BA1A8; font-size:13px; margin:0 0 18px; }
+  .card { background:#1B1D22; border-radius:12px; padding:12px 14px; margin-bottom:12px; }
+  .card h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em;
+             color:#4CC2A0; margin:0 0 8px; }
+  .row { display:flex; gap:10px; padding:4px 0; border-bottom:1px solid #24272E; font-size:13px; }
+  .row:last-child { border-bottom:0; }
+  .k { color:#9BA1A8; flex:0 0 42%; }
+  .v { color:#ECEDEE; flex:1; word-break:break-all; font-family:ui-monospace,monospace; font-size:12px; }
+  .ok { color:#4CC2A0; } .bad { color:#E05A5A; } .warn { color:#E4A33A; }
+  button { background:#24272E; color:#ECEDEE; border:0; border-radius:10px;
+           padding:11px 16px; font-size:14px; margin:2px 6px 10px 0; }
+  .note { color:#9BA1A8; font-size:12px; margin-top:8px; }
+</style>
+</head>
+<body>
+<h1>Comprobar mi huella</h1>
+<p class="sub">Esta página mide tu huella con las mismas técnicas que usan los rastreadores.</p>
+
+<button id="again">Medir otra vez</button>
+<button id="rtc">Probar fuga de IP (WebRTC)</button>
+
+<div id="out"></div>
+
+<script>
+(function () {
+  var out = document.getElementById('out');
+
+  function hash(s) {
+    var h = 2166136261;
+    for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return ('00000000' + (h >>> 0).toString(16)).slice(-8);
+  }
+
+  function card(title, rows) {
+    var d = document.createElement('div');
+    d.className = 'card';
+    var h = document.createElement('h2');
+    h.textContent = title;
+    d.appendChild(h);
+    rows.forEach(function (r) {
+      var row = document.createElement('div');
+      row.className = 'row';
+      var k = document.createElement('div'); k.className = 'k'; k.textContent = r[0];
+      var v = document.createElement('div'); v.className = 'v ' + (r[2] || ''); v.textContent = r[1];
+      row.appendChild(k); row.appendChild(v);
+      d.appendChild(row);
+    });
+    out.appendChild(d);
+    return d;
+  }
+
+  function canvasHashes() {
+    var c = document.createElement('canvas');
+    c.width = 280; c.height = 60;
+    var x = c.getContext('2d');
+    x.textBaseline = 'top';
+    x.font = '14px Arial';
+    x.fillStyle = '#f60'; x.fillRect(0, 0, 100, 30);
+    x.fillStyle = '#069'; x.fillText('Cwm fjordbank glyphs vext quiz', 2, 15);
+    return {
+      url: hash(c.toDataURL()),
+      px: hash(Array.prototype.join.call(x.getImageData(0, 0, 60, 24).data, ',')),
+      text: x.measureText('mmmmmmmmmmlli').width.toFixed(6)
+    };
+  }
+
+  function glInfo() {
+    try {
+      var gl = document.createElement('canvas').getContext('webgl');
+      if (!gl) return { vendor: 'sin WebGL', unmasked: '-', hidden: false };
+      var dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      return {
+        vendor: String(gl.getParameter(0x1F00)),
+        unmasked: dbg ? String(gl.getParameter(0x9246)) : 'extensión oculta',
+        hidden: (gl.getSupportedExtensions() || []).indexOf('WEBGL_debug_renderer_info') < 0
+      };
+    } catch (e) { return { vendor: 'error', unmasked: String(e.message), hidden: false }; }
+  }
+
+  function audioHash() {
+    return new Promise(function (res) {
+      try {
+        var Ctx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+        if (!Ctx) return res('sin AudioContext');
+        var oc = new Ctx(1, 5000, 44100);
+        var osc = oc.createOscillator();
+        osc.type = 'triangle'; osc.frequency.value = 10000;
+        var comp = oc.createDynamicsCompressor();
+        osc.connect(comp); comp.connect(oc.destination);
+        osc.start(0);
+        oc.startRendering().then(function (buf) {
+          var d = buf.getChannelData(0), sum = 0;
+          for (var i = 2000; i < 4000; i++) sum += Math.abs(d[i]);
+          res(sum.toFixed(10));
+        }).catch(function (e) { res('error: ' + e.message); });
+      } catch (e) { res('error: ' + e.message); }
+    });
+  }
+
+  function workerHash() {
+    return new Promise(function (res) {
+      try {
+        var src = 'self.onmessage=async function(){try{' +
+          'var c=new OffscreenCanvas(280,60),x=c.getContext("2d");' +
+          'x.font="14px Arial";x.fillStyle="#069";x.fillText("Cwm fjordbank glyphs",2,15);' +
+          'var b=await c.convertToBlob(),u=new Uint8Array(await b.arrayBuffer()),h=2166136261;' +
+          'for(var i=0;i<u.length;i++){h^=u[i];h=Math.imul(h,16777619);}' +
+          'postMessage({h:(h>>>0).toString(16),cores:navigator.hardwareConcurrency});' +
+          '}catch(e){postMessage({h:"error: "+e.message,cores:0});}};';
+        var w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+        var done = false;
+        var to = setTimeout(function () { if (!done) { done = true; res({ h: 'sin respuesta', cores: 0 }); } }, 6000);
+        w.onmessage = function (e) { if (!done) { done = true; clearTimeout(to); res(e.data); w.terminate(); } };
+        w.onerror = function () { if (!done) { done = true; clearTimeout(to); res({ h: 'error', cores: 0 }); } };
+        w.postMessage(1);
+      } catch (e) { res({ h: 'error: ' + e.message, cores: 0 }); }
+    });
+  }
+
+  function cloaked() {
+    var fns = [
+      HTMLCanvasElement.prototype.toDataURL,
+      CanvasRenderingContext2D.prototype.getImageData,
+      Element.prototype.getBoundingClientRect,
+      Function.prototype.toString
+    ];
+    for (var i = 0; i < fns.length; i++) {
+      if (String(fns[i]).indexOf('[native code]') < 0) return false;
+    }
+    return true;
+  }
+
+  async function run() {
+    out.innerHTML = '';
+    var rep = window.__SHIELD_REPORT__;
+    var lvl = rep ? ['Apagado', 'Equilibrado', 'Agresivo'][rep.level] : 'no detectado';
+
+    card('Estado del blindaje', [
+      ['Nivel', lvl, rep ? 'ok' : 'bad'],
+      ['Sitio (semilla)', rep ? rep.site : '-'],
+      ['Fallos internos', rep ? (rep.errors.length ? rep.errors.join(' / ') : 'ninguno') : '-',
+        rep && rep.errors.length ? 'bad' : 'ok'],
+      ['Funciones camufladas', cloaked() ? 'sí: se ven como [native code]' : 'NO: se nota el parche',
+        cloaked() ? 'ok' : 'bad']
+    ]);
+
+    var c = canvasHashes();
+    var gl = glInfo();
+    card('Huellas gráficas', [
+      ['Canvas (toDataURL)', c.url],
+      ['Canvas (getImageData)', c.px],
+      ['Ancho de texto', c.text],
+      ['WebGL vendor', gl.vendor],
+      ['WebGL GPU real', gl.unmasked, gl.unmasked === 'extensión oculta' ? 'ok' : 'warn'],
+      ['Extensión de GPU oculta', gl.hidden ? 'sí' : 'no', gl.hidden ? 'ok' : 'warn']
+    ]);
+
+    var a = await audioHash();
+    var w = await workerHash();
+    card('Audio y workers', [
+      ['Huella de audio', String(a)],
+      ['Canvas dentro del worker', String(w.h)],
+      ['Núcleos vistos en el worker',
+        w.cores === navigator.hardwareConcurrency
+          ? String(w.cores)
+          : String(w.cores) + ' — el worker ve los valores reales; activa "Blindar los workers" en Ajustes',
+        w.cores === navigator.hardwareConcurrency ? 'ok' : 'warn']
+    ]);
+
+    var d = document.createElement('div');
+    d.style.cssText = 'position:absolute;left:0;top:0;width:100px;height:50px';
+    document.body.appendChild(d);
+    var r = d.getBoundingClientRect();
+    document.body.removeChild(d);
+
+    card('Aparato declarado', [
+      ['Núcleos de CPU', String(navigator.hardwareConcurrency)],
+      ['Memoria', String(navigator.deviceMemory)],
+      ['Plataforma', String(navigator.platform)],
+      ['Idiomas', (navigator.languages || []).join(', ')],
+      ['Plugins', navigator.plugins.length + (navigator.plugins[0] ? ' (' + navigator.plugins[0].name + ')' : '')],
+      ['Marcas (userAgentData)', navigator.userAgentData
+        ? navigator.userAgentData.brands.map(function (b) { return b.brand + ' ' + b.version; }).join(' · ')
+        : 'no disponible'],
+      ['Pantalla', screen.width + '×' + screen.height + ' · ' + screen.colorDepth + ' bits'],
+      ['Densidad de píxeles', String(window.devicePixelRatio)],
+      ['Ventana', window.innerWidth + '×' + window.innerHeight +
+        ' (exterior ' + window.outerWidth + '×' + window.outerHeight + ')'],
+      ['Zona horaria', Intl.DateTimeFormat().resolvedOptions().timeZone +
+        ' (desvío ' + new Date().getTimezoneOffset() + ' min)'],
+      ['Rectángulo de 100×50', r.width.toFixed(8) + ' × ' + r.height.toFixed(8)],
+      ['Fuente del sistema', document.fonts.check('12px "Roboto"') ? 'detectada' : 'no'],
+      ['Fuente inventada', document.fonts.check('12px "NoExisteXYZ123"') ? 'detectada (mal)' : 'no (bien)',
+        document.fonts.check('12px "NoExisteXYZ123"') ? 'bad' : 'ok'],
+      ['performance.now()', String(performance.now())],
+      ['User-Agent', navigator.userAgent]
+    ]);
+
+    var n = document.createElement('p');
+    n.className = 'note';
+    n.textContent = 'Lo que importa: el mismo sitio debe ver siempre los mismos '
+      + 'valores (pulsa "Medir otra vez" y compara), y otro sitio debe ver otros. '
+      + 'Tras "Cambiar identidad" en el menú, todo esto cambia.';
+    out.appendChild(n);
+  }
+
+  function rtcTest() {
+    var box = card('Fuga de IP por WebRTC', [['Estado', 'probando…', 'warn']]);
+    var rows = [];
+    try {
+      var pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+      pc.createDataChannel('x');
+      var priv = /(^|\s)(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|fe80:)/;
+      var leaked = [], total = 0;
+      pc.onicecandidate = function (e) {
+        if (!e.candidate) return;
+        total++;
+        var s = e.candidate.candidate;
+        if (priv.test(s) || s.indexOf('typ host') >= 0) leaked.push(s);
+      };
+      pc.createOffer().then(function (o) { return pc.setLocalDescription(o); });
+      setTimeout(function () {
+        try { pc.close(); } catch (e) {}
+        out.removeChild(box);
+        card('Fuga de IP por WebRTC', [
+          ['Candidatos recibidos', String(total)],
+          ['Con IP local', leaked.length ? leaked.join(' | ') : 'ninguno', leaked.length ? 'bad' : 'ok'],
+          ['Veredicto', leaked.length ? 'Tu IP local se filtró' : 'Sin fuga de IP local',
+            leaked.length ? 'bad' : 'ok']
+        ]);
+      }, 4000);
+    } catch (e) {
+      out.removeChild(box);
+      card('Fuga de IP por WebRTC', [['Estado', 'WebRTC desactivado del todo: ' + e.message, 'ok']]);
+    }
+  }
+
+  document.getElementById('again').addEventListener('click', run);
+  document.getElementById('rtc').addEventListener('click', rtcTest);
+  run();
+})();
+</script>
+</body>
+</html>
