@@ -12,7 +12,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      # Sin 'packages' esta accion intenta instalar el paquete 'tools', que ya
+      # no existe en las cmdline-tools actuales, y la compilacion muere ahi.
       - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
       - run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon
       - uses: actions/upload-artifact@v4
         with:
