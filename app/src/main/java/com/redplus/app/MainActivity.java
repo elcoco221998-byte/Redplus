@@ -763,9 +763,14 @@ public class MainActivity extends Activity {
     private volatile boolean appStopped;
 
     /** Siguiente canción/video: el primer relacionado que no se haya escuchado hace poco. */
+    private long lastSkipAt;
+
     void playNext() {
         ui.post(() -> {
             if (currentId.isEmpty()) return;
+            long now = SystemClock.uptimeMillis();
+            if (now - lastSkipAt < 700) return;   // doble toque accidental
+            lastSkipAt = now;
             YouTubeApi.Video next = pickNext(currentInfo != null && !currentInfo.related.videos.isEmpty()
                     ? currentInfo.related.videos : watchAdapter.items());
             if (next != null) { Diag.log("siguiente: " + next.id); openVideo(next, 0, true); return; }
@@ -937,10 +942,30 @@ public class MainActivity extends Activity {
 
     private void loadPlayer(final String id, final int startSec) {
         retriedLoad = false;
-        loadPlayerInternal(id, startSec);
+        if (!pageReady || player == null) { loadPlayerInternal(id, startSec); return; }
+        // Rápido: cambiar el video dentro del reproductor que ya está abierto.
+        currentId = id;
+        final int gen = ++loadGen;
+        player.web.evaluateJavascript("window.__redplusLoad?window.__redplusLoad('" + id + "'," + startSec + "):false", r -> {
+            if (gen != loadGen) return;
+            if ("true".equals(r)) {
+                Diag.log("cambio rápido a " + id);
+                loadOk = false;
+                ui.postDelayed(() -> {
+                    if (gen != loadGen || loadOk || mode == Mode.NONE || !id.equals(currentId)) return;
+                    Diag.log("cambio rápido sin respuesta: recargo");
+                    loadPlayerInternal(id, startSec);
+                }, 8000);
+            } else {
+                loadPlayerInternal(id, startSec);
+            }
+        });
     }
 
+    private volatile boolean pageReady;
+
     private void loadPlayerInternal(final String id, final int startSec) {
+        pageReady = false;
         Diag.log("cargar " + id + " t=" + startSec + (pruneAds ? "" : " (sin quitar anuncios)"));
         loadOk = false;
         final int gen = ++loadGen;
@@ -1233,6 +1258,11 @@ public class MainActivity extends Activity {
         public void onAd() { loadOk = true; }
 
         @JavascriptInterface
+        public void onFastFail(String id) {
+            ui.post(() -> { if (id.equals(currentId)) { Diag.log("cambio rápido falló: recargo"); loadPlayerInternal(id, 0); } });
+        }
+
+        @JavascriptInterface
         public String framesWanted() { return mode == Mode.MINI ? dp(MINI_W) + "x" + dp(MINI_H) : ""; }
 
         @JavascriptInterface
@@ -1316,6 +1346,7 @@ public class MainActivity extends Activity {
 
         @Override
         public void onPageFinished(WebView view, String url) {
+            if (url != null && url.contains("youtube.com/watch")) pageReady = true;
             // Video nuevo con la pantalla apagada (siguiente canción): sigue en modo segundo plano.
             if (appStopped) view.evaluateJavascript("window.__redplusBg=true;", null);
             view.evaluateJavascript("window.__redplusCfg=" + cfgJson() + ";" + injectJs, null);

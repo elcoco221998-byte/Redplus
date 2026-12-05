@@ -472,6 +472,24 @@
   };
   window.__redplusPlay = function () { window.__redplusUserPaused = false; doPlay('cmd'); };
   window.__redplusPause = function () { window.__redplusUserPaused = true; doPause('cmd'); };
+  // Cambio rápido de video dentro del mismo reproductor (sin recargar la página): siguiente
+  // canción al instante, también con la pantalla apagada. Si no se puede, la app recarga.
+  window.__redplusLoad = function (id, start) {
+    var p = ytp();
+    if (!p || typeof p.loadVideoById !== 'function' || !/^[\w-]{11}$/.test(id)) return false;
+    try { history.replaceState(history.state, '', '/watch?v=' + id); } catch (e) {}
+    window.__redplusUserPaused = false;
+    try { p.loadVideoById({ videoId: id, startSeconds: start || 0 }); } catch (e) { log('spa error ' + e); return false; }
+    log('spa load ' + id);
+    setTimeout(function () {
+      var ok = false;
+      try { var d = p.getVideoData && p.getVideoData(); ok = !!d && d.video_id === id; } catch (e) {}
+      var v = document.querySelector('video');
+      if (ok && v && v.paused && !window.__redplusUserPaused) doPlay('spa');
+      if (!ok) { log('spa no cambió'); try { var b = bridge(); if (b && b.onFastFail) b.onFastFail(id); } catch (e) {} }
+    }, 2500);
+    return true;
+  };
   window.__redplusSeek = function (d) { var v = vid(); if (v) doSeek(Math.max(0, v.currentTime + d)); };
   window.__redplusSeekTo = function (s) { doSeek(s); };
   window.__redplusSpeed = function (s) { var v = vid(); if (v) v.playbackRate = s; };
