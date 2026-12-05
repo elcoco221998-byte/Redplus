@@ -42,6 +42,8 @@ public class PlaybackService extends Service {
     static final String ACTION_CLOSE = "com.redplus.app.CLOSE";
     static final String ACTION_STATE = "com.redplus.app.STATE";
     static final String ACTION_SLEEP = "com.redplus.app.SLEEP";
+    static final String ACTION_NEXT = "com.redplus.app.NEXT";
+    static final String ACTION_PREV = "com.redplus.app.PREV";
 
     private static final String CHANNEL = "playback";
     private static final int NOTIF_ID = 42;
@@ -120,8 +122,8 @@ public class PlaybackService extends Service {
             @Override public void onStop() { act(MainActivity::pause); }
             @Override public void onFastForward() { act(a -> a.seek(10)); }
             @Override public void onRewind() { act(a -> a.seek(-10)); }
-            @Override public void onSkipToNext() { act(a -> a.seek(30)); }
-            @Override public void onSkipToPrevious() { act(a -> a.seek(-30)); }
+            @Override public void onSkipToNext() { act(MainActivity::playNext); }
+            @Override public void onSkipToPrevious() { act(MainActivity::playPrevious); }
             @Override public void onSeekTo(long pos) { act(a -> a.seekTo(pos / 1000.0)); }
         });
         session.setActive(true);
@@ -150,6 +152,10 @@ public class PlaybackService extends Service {
             act(a -> a.seek(-10));
         } else if (ACTION_FORWARD.equals(action)) {
             act(a -> a.seek(10));
+        } else if (ACTION_NEXT.equals(action)) {
+            act(MainActivity::playNext);
+        } else if (ACTION_PREV.equals(action)) {
+            act(MainActivity::playPrevious);
         } else if (ACTION_CLOSE.equals(action)) {
             act(MainActivity::closeApp);
             stopSelf();
@@ -294,10 +300,10 @@ public class PlaybackService extends Service {
                 .setContentIntent(open)
                 .setOngoing(true)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .addAction(action(R.drawable.ic_replay10, "-10s", ACTION_REWIND, 1))
+                .addAction(action(R.drawable.ic_skip_previous, "Anterior", ACTION_PREV, 1))
                 .addAction(action(playing ? R.drawable.ic_pause : R.drawable.ic_play,
                         playing ? "Pausa" : "Reproducir", ACTION_TOGGLE, 2))
-                .addAction(action(R.drawable.ic_forward10, "+10s", ACTION_FORWARD, 3))
+                .addAction(action(R.drawable.ic_skip_next, "Siguiente", ACTION_NEXT, 3))
                 .addAction(action(R.drawable.ic_close, "Cerrar", ACTION_CLOSE, 4))
                 .addAction(new Notification.Action.Builder(
                         Icon.createWithResource(this, R.drawable.ic_settings), "Ajustes",

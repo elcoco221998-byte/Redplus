@@ -199,6 +199,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        appStopped = false;
         runJs("window.__redplusSetBg&&window.__redplusSetBg(false)");
     }
 
@@ -212,6 +213,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        appStopped = true;
         runJs("window.__redplusSetBg&&window.__redplusSetBg(true)");
     }
 
@@ -739,6 +741,12 @@ public class MainActivity extends Activity {
 
     /** Abre un video. keepMode = no cambiar de pantalla (p. ej. autoplay desde el mini reproductor). */
     private void openVideo(YouTubeApi.Video v, int startSec, boolean keepMode) {
+        // Historial para "Anterior" (no se guarda al volver hacia atrás).
+        if (!goingBack && currentVideo != null && !currentVideo.id.isEmpty() && !currentVideo.id.equals(v.id)) {
+            history.addLast(currentVideo);
+            while (history.size() > 50) history.removeFirst();
+        }
+        goingBack = false;
         currentVideo = v;
         currentInfo = null;
         descExpanded = false;
@@ -748,6 +756,53 @@ public class MainActivity extends Activity {
         loadWatchInfo(v.id);
         watchList.scrollToPosition(0);
         if (!keepMode || mode == Mode.NONE) setMode(Mode.FULL, true);
+    }
+
+    private final java.util.ArrayDeque<YouTubeApi.Video> history = new java.util.ArrayDeque<>();
+    private boolean goingBack;
+    private volatile boolean appStopped;
+
+    /** Siguiente canción/video: el primer relacionado que no se haya escuchado hace poco. */
+    void playNext() {
+        ui.post(() -> {
+            if (currentId.isEmpty()) return;
+            YouTubeApi.Video next = pickNext(currentInfo != null && !currentInfo.related.videos.isEmpty()
+                    ? currentInfo.related.videos : watchAdapter.items());
+            if (next != null) { Diag.log("siguiente: " + next.id); openVideo(next, 0, true); return; }
+            // Aún no llegaron los relacionados (p. ej. con la pantalla apagada): se piden y se sigue.
+            final String id = currentId;
+            Diag.log("siguiente: buscando relacionados");
+            net.execute(() -> {
+                YouTubeApi.WatchInfo w;
+                try { w = YouTubeApi.watch(id); } catch (Exception e) { w = null; }
+                final YouTubeApi.WatchInfo info = w;
+                ui.post(() -> {
+                    if (info == null || !id.equals(currentId)) return;
+                    YouTubeApi.Video n = pickNext(info.related.videos);
+                    if (n != null) openVideo(n, 0, true);
+                });
+            });
+        });
+    }
+
+    /** Anterior: si ya avanzó más de 5 s, vuelve al inicio; si no, al video anterior. */
+    void playPrevious() {
+        ui.post(() -> {
+            if (currentId.isEmpty()) return;
+            if (player.position() > 5000 || history.isEmpty()) { seekTo(0); return; }
+            goingBack = true;
+            openVideo(history.removeLast(), 0, true);
+        });
+    }
+
+    private YouTubeApi.Video pickNext(List<YouTubeApi.Video> list) {
+        if (list == null || list.isEmpty()) return null;
+        java.util.HashSet<String> recent = new java.util.HashSet<>();
+        recent.add(currentId);
+        for (YouTubeApi.Video h : history) recent.add(h.id);
+        for (YouTubeApi.Video v : list) if (v != null && v.id != null && !recent.contains(v.id) && !v.live) return v;
+        for (YouTubeApi.Video v : list) if (v != null && v.id != null && !v.id.equals(currentId)) return v;
+        return null;
     }
 
     private void openVideoId(String id, int startSec) {
@@ -1224,8 +1279,7 @@ public class MainActivity extends Activity {
                 if (now - lastEndedAt < 3000 || id == null || !id.equals(currentId)) return;
                 lastEndedAt = now;
                 if (!prefs.getBoolean("autoplay", true) || prefs.getBoolean("loop", false)) return;
-                List<YouTubeApi.Video> rel = watchAdapter.items();
-                if (!rel.isEmpty()) openVideo(rel.get(0), 0, true);
+                playNext();
             });
         }
     }
@@ -1262,6 +1316,8 @@ public class MainActivity extends Activity {
 
         @Override
         public void onPageFinished(WebView view, String url) {
+            // Video nuevo con la pantalla apagada (siguiente canción): sigue en modo segundo plano.
+            if (appStopped) view.evaluateJavascript("window.__redplusBg=true;", null);
             view.evaluateJavascript("window.__redplusCfg=" + cfgJson() + ";" + injectJs, null);
             applySettings();
         }
