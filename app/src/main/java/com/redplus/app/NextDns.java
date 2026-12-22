@@ -20,6 +20,7 @@ import java.util.Map;
 final class NextDns {
 
     static final String DOH_URL = "https://dns.nextdns.io/4e68f6";
+    static volatile boolean enabled = true;
     private static final int MIN_TTL = 30, MAX_TTL = 600;
 
     /**
@@ -47,6 +48,10 @@ final class NextDns {
 
     private NextDns() {}
 
+    static void clearCache() {
+        synchronized (cache) { cache.clear(); }
+    }
+
     static boolean isEssential(String host) {
         for (String d : ESSENTIAL) {
             if (host.equals(d) || host.endsWith("." + d)) return true;
@@ -56,7 +61,7 @@ final class NextDns {
 
     static InetAddress[] resolve(String host) throws UnknownHostException {
         host = host.toLowerCase();
-        if (isIpLiteral(host)) return InetAddress.getAllByName(host);
+        if (!enabled || isIpLiteral(host)) return InetAddress.getAllByName(host);
         long now = System.currentTimeMillis();
         synchronized (cache) {
             CacheItem e = cache.get(host);

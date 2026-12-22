@@ -48,9 +48,9 @@ final class YouTubeApi {
     }
 
     private static final String BASE = "https://www.youtube.com/youtubei/v1/";
-    private static final String CLIENT_VERSION = "2.20251201.01.00";
+    private static final String CLIENT_VERSION = "2.20261201.01.00";
     private static final String UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            + "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+            + "(KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
     private static final MediaType JSON = MediaType.get("application/json; charset=utf-8");
 
     private YouTubeApi() {}

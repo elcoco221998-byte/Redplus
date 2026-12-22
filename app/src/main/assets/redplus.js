@@ -47,11 +47,14 @@
     var v = document.querySelector('video');
     if (v) v.currentTime = sec;
   }
-  // Volumen guardado como "con sonido" antes de que cargue el reproductor.
+  // Volumen guardado como "con sonido" y autoplay interno de YouTube apagado
+  // (así YouTube no salta a videos aleatorios; RedPlus controla el orden de la cola).
   try {
     var now0 = Date.now();
     localStorage.setItem('yt-player-volume', JSON.stringify({
       data: JSON.stringify({ volume: 100, muted: false }), expiration: now0 + 2592000000, creation: now0 }));
+    localStorage.setItem('yt-player-autonav-state', JSON.stringify({
+      data: '1', expiration: now0 + 2592000000, creation: now0 }));
   } catch (e) {}
 
   /* ---------- 1. Reproducción en segundo plano ---------- */
@@ -76,6 +79,7 @@
     var v = document.querySelector('video');
     window.__redplusUserPaused = v ? v.paused : true;
     window.__redplusBg = bg;
+    if (bg && window.__redplusMiniFrames) window.__redplusMiniFrames(false);
   };
 
   /* ---------- 2. Quitar anuncios de las respuestas del reproductor ---------- */
@@ -333,8 +337,9 @@
     frameCanvas.width = w || 228; frameCanvas.height = h || 128;
     var ctx = frameCanvas.getContext('2d');
     frameTimer = setInterval(function () {
+      if (window.__redplusBg) return;
       var v = document.querySelector('video'), b = bridge();
-      if (!v || !b || !b.onFrame || v.readyState < 2 || !v.videoWidth) return;
+      if (!v || v.paused || !b || !b.onFrame || v.readyState < 2 || !v.videoWidth) return;
       if (v.currentTime === frameLastT) return;
       frameLastT = v.currentTime;
       try {
@@ -364,6 +369,23 @@
     if (v.volume <= 0.05) v.volume = 1;
     mutedByUs = false;
   }
+  function applyQuality(q) {
+    var p = ytp();
+    if (!p) return;
+    try {
+      if (!q || q === 'auto' || q === 'default') {
+        if (p.setPlaybackQualityRange) p.setPlaybackQualityRange('tiny', 'highres');
+        if (p.setPlaybackQuality) p.setPlaybackQuality('default');
+      } else {
+        if (p.setPlaybackQualityRange) p.setPlaybackQualityRange(q, q);
+        if (p.setPlaybackQuality) p.setPlaybackQuality(q);
+      }
+    } catch (e) {}
+  }
+  function disableAutonav() {
+    var p = ytp();
+    try { if (p && p.setAutonavState) p.setAutonavState(1); } catch (e) {}
+  }
   // Vigilante: si el video dice "reproduciendo" pero el tiempo no avanza, se destraba
   // solo (máximo 3 veces por video, para no quedar como disco rayado).
   var wdT = -1, wdMove = 0, wdLast = 0, wdId = '', wdCount = 0;
@@ -385,7 +407,7 @@
     if (!v.paused && v.readyState < 3) doSeek(Math.max(0, v.currentTime - 0.3));
     doPlay('kick');
   };
-  var fixedFor = null, started = false, lastTick = 0, endedFor = '';
+  var fixedFor = null, started = false, lastTick = 0, endedFor = '', autonavOffFor = '';
   function playerTick(v) {
     var root = document.head || document.documentElement;
     if (root && !document.getElementById('redplus-player-css')) {
@@ -393,6 +415,11 @@
     }
     document.documentElement.classList.add('redplus-player');
     if (!v) return;
+    var curId = videoId();
+    if (curId && autonavOffFor !== curId) {
+      autonavOffFor = curId;
+      disableAutonav();
+    }
     if (fixedFor !== v) {
       // Quita transformaciones de los contenedores para que el video ocupe toda la vista.
       fixedFor = v; started = false;
@@ -416,6 +443,11 @@
     // Arranca solo (salvo que el usuario haya pausado).
     if (!started && v.readyState >= 2 && !isAd()) {
       started = true;
+      disableAutonav();
+      var qPref = on('quality', 'auto');
+      if (qPref && qPref !== 'auto') applyQuality(qPref);
+      var sp = on('speed', 1);
+      if (sp && sp !== 1) { try { v.playbackRate = sp; } catch (e) {} }
       if (v.paused && !window.__redplusUserPaused) doPlay('start');
       if (!v.paused) ensureSound(v);
     }
@@ -425,7 +457,7 @@
     if (now - frameCheck > 1000) {
       frameCheck = now;
       try {
-        var bb = bridge(), want = bb && bb.framesWanted ? bb.framesWanted() : '';
+        var bb = bridge(), want = !window.__redplusBg && bb && bb.framesWanted ? bb.framesWanted() : '';
         if (want && !frameTimer) { var wh = String(want).split('x'); window.__redplusMiniFrames(true, +wh[0], +wh[1]); }
         else if (!want && frameTimer) window.__redplusMiniFrames(false);
       } catch (e) {}
@@ -479,16 +511,52 @@
     if (!p || typeof p.loadVideoById !== 'function' || !/^[\w-]{11}$/.test(id)) return false;
     try { history.replaceState(history.state, '', '/watch?v=' + id); } catch (e) {}
     window.__redplusUserPaused = false;
+    endedFor = '';
+    wdCount = 0;
+    wdT = -1;
+    wdMove = Date.now();
+    playReported = '';
+    soundFor = '';
+    soundTries = 0;
+    started = false;
+    autonavOffFor = '';
+    loadSponsor(id);
+    disableAutonav();
     try { p.loadVideoById({ videoId: id, startSeconds: start || 0 }); } catch (e) { log('spa error ' + e); return false; }
     log('spa load ' + id);
     setTimeout(function () {
       var ok = false;
       try { var d = p.getVideoData && p.getVideoData(); ok = !!d && d.video_id === id; } catch (e) {}
       var v = document.querySelector('video');
-      if (ok && v && v.paused && !window.__redplusUserPaused) doPlay('spa');
-      if (!ok) { log('spa no cambió'); try { var b = bridge(); if (b && b.onFastFail) b.onFastFail(id); } catch (e) {} }
+      if (ok) {
+        disableAutonav();
+        var sp = on('speed', 1);
+        if (v && sp && sp !== 1 && !isAd()) { try { v.playbackRate = sp; } catch (e) {} }
+        var qPref = on('quality', 'auto');
+        if (qPref && qPref !== 'auto') applyQuality(qPref);
+        if (v && v.paused && !window.__redplusUserPaused) doPlay('spa');
+      } else {
+        log('spa no cambió');
+        try { var b = bridge(); if (b && b.onFastFail) b.onFastFail(id); } catch (e) {}
+      }
     }, 2500);
     return true;
+  };
+  window.__redplusQualities = function () {
+    var p = ytp();
+    if (!p) return JSON.stringify({ current: 'auto', levels: [] });
+    try {
+      var levels = p.getAvailableQualityLevels ? p.getAvailableQualityLevels() : [];
+      var cur = p.getPlaybackQuality ? p.getPlaybackQuality() : 'auto';
+      return JSON.stringify({ current: cur || 'auto', levels: levels || [] });
+    } catch (e) {
+      return JSON.stringify({ current: 'auto', levels: [] });
+    }
+  };
+  window.__redplusSetQuality = function (q) {
+    cfg.quality = q || 'auto';
+    applyQuality(cfg.quality);
+    log('quality ' + cfg.quality);
   };
   window.__redplusSeek = function (d) { var v = vid(); if (v) doSeek(Math.max(0, v.currentTime + d)); };
   window.__redplusSeekTo = function (s) { doSeek(s); };

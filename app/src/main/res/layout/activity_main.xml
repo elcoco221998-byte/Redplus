@@ -86,11 +86,14 @@
             <TextView android:id="@+id/mini_channel" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:textColor="#FFAAAAAA" android:textSize="12sp" android:singleLine="true" android:ellipsize="end" />
         </LinearLayout>
-        <ImageView android:id="@+id/mini_play" android:layout_width="48dp" android:layout_height="48dp"
-            android:padding="12dp" android:src="@drawable/ic_pause"
+        <ImageView android:id="@+id/mini_play" android:layout_width="42dp" android:layout_height="48dp"
+            android:padding="9dp" android:src="@drawable/ic_pause"
             android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Reproducir o pausar" />
-        <ImageView android:id="@+id/mini_close" android:layout_width="48dp" android:layout_height="48dp"
-            android:padding="13dp" android:src="@drawable/ic_close"
+        <ImageView android:id="@+id/mini_next" android:layout_width="42dp" android:layout_height="48dp"
+            android:padding="9dp" android:src="@drawable/ic_skip_next"
+            android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Siguiente" />
+        <ImageView android:id="@+id/mini_close" android:layout_width="42dp" android:layout_height="48dp"
+            android:padding="10dp" android:src="@drawable/ic_close"
             android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Cerrar" />
     </LinearLayout>
 

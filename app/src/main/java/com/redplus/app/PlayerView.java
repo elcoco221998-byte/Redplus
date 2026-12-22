@@ -35,13 +35,18 @@ public class PlayerView extends FrameLayout {
         void onTogglePlay();
         void onSeek(double seconds);
         void onSeekBy(int seconds);
+        default void onPrevious() { }
+        default void onNext() { }
+        default void onSpeed() { }
+        default void onQuality() { }
         default void onRetry() { }
     }
 
     RedWebView web;
     private TextView errorText;
     private final FrameLayout controls;
-    private final ImageView playBtn, fullBtn, downBtn;
+    private final ImageView playBtn, prevBtn, nextBtn, fullBtn, downBtn;
+    private final TextView speedBtn, qualityBtn;
     private final SeekBar seek;
     private final TextView time;
     private final ProgressBar buffering;
@@ -105,19 +110,45 @@ public class PlayerView extends FrameLayout {
         dlp.setMargins(dp(6), dp(6), 0, 0);
         controls.addView(downBtn, dlp);
 
+        LinearLayout topRight = new LinearLayout(c);
+        topRight.setOrientation(LinearLayout.HORIZONTAL);
+        topRight.setGravity(Gravity.CENTER_VERTICAL);
+        speedBtn = chipBtn("1x");
+        speedBtn.setOnClickListener(v -> { if (listener != null) listener.onSpeed(); poke(); });
+        qualityBtn = chipBtn("Auto");
+        qualityBtn.setOnClickListener(v -> { if (listener != null) listener.onQuality(); poke(); });
+        topRight.addView(speedBtn);
+        LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        qlp.setMarginStart(dp(6));
+        topRight.addView(qualityBtn, qlp);
+        LayoutParams trlp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
+        trlp.setMargins(0, dp(10), dp(10), 0);
+        controls.addView(topRight, trlp);
+
         LinearLayout center = new LinearLayout(c);
         center.setGravity(Gravity.CENTER);
-        ImageView rew = icon(R.drawable.ic_replay10, 44);
+        prevBtn = icon(R.drawable.ic_skip_previous, 40);
+        prevBtn.setOnClickListener(v -> { if (listener != null) listener.onPrevious(); poke(); });
+        ImageView rew = icon(R.drawable.ic_replay10, 40);
         rew.setOnClickListener(v -> { seekBy(-10); poke(); });
-        playBtn = icon(R.drawable.ic_pause, 64);
+        playBtn = icon(R.drawable.ic_pause, 60);
         playBtn.setOnClickListener(v -> { if (listener != null) listener.onTogglePlay(); poke(); });
-        ImageView fwd = icon(R.drawable.ic_forward10, 44);
+        ImageView fwd = icon(R.drawable.ic_forward10, 40);
         fwd.setOnClickListener(v -> { seekBy(10); poke(); });
-        center.addView(rew, new LinearLayout.LayoutParams(dp(52), dp(52)));
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(dp(68), dp(68));
-        plp.setMargins(dp(36), 0, dp(36), 0);
+        nextBtn = icon(R.drawable.ic_skip_next, 40);
+        nextBtn.setOnClickListener(v -> { if (listener != null) listener.onNext(); poke(); });
+
+        center.addView(prevBtn, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        rlp.setMarginStart(dp(8));
+        center.addView(rew, rlp);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(dp(64), dp(64));
+        plp.setMargins(dp(16), 0, dp(16), 0);
         center.addView(playBtn, plp);
-        center.addView(fwd, new LinearLayout.LayoutParams(dp(52), dp(52)));
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        flp.setMarginEnd(dp(8));
+        center.addView(fwd, flp);
+        center.addView(nextBtn, new LinearLayout.LayoutParams(dp(44), dp(44)));
         controls.addView(center, new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
         LinearLayout bottom = new LinearLayout(c);
@@ -290,6 +321,33 @@ public class PlayerView extends FrameLayout {
     boolean isPlaying() { return playing; }
 
     long position() { return posMs; }
+
+    void setSpeedLabel(String label) {
+        if (speedBtn != null) speedBtn.setText(label);
+    }
+
+    void setQualityLabel(String label) {
+        if (qualityBtn != null) qualityBtn.setText(label);
+    }
+
+    void setNavState(boolean hasPrev, boolean hasNext) {
+        if (prevBtn != null) prevBtn.setAlpha(hasPrev ? 1f : 0.4f);
+        if (nextBtn != null) nextBtn.setAlpha(hasNext ? 1f : 0.4f);
+    }
+
+    private TextView chipBtn(String text) {
+        TextView t = new TextView(getContext());
+        t.setText(text);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        t.setPadding(dp(10), dp(4), dp(10), dp(4));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0x99000000);
+        bg.setCornerRadius(dp(14));
+        bg.setStroke(dp(1), 0x44FFFFFF);
+        t.setBackground(bg);
+        return t;
+    }
 
     private ImageView icon(int res, int sizeDp) {
         ImageView i = new ImageView(getContext());

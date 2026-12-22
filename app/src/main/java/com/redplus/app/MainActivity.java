@@ -201,6 +201,9 @@ public class MainActivity extends Activity {
         super.onStart();
         appStopped = false;
         runJs("window.__redplusSetBg&&window.__redplusSetBg(false)");
+        if (mode == Mode.MINI) {
+            runJs("window.__redplusMiniFrames&&window.__redplusMiniFrames(true," + dp(MINI_W) + "," + dp(MINI_H) + ")");
+        }
     }
 
     // IMPORTANTE: no se llama web.onPause()/pauseTimers(): así el audio sigue con la pantalla apagada.
@@ -223,6 +226,7 @@ public class MainActivity extends Activity {
         stopService(new Intent(this, PlaybackService.class));
         if (player != null) player.web.destroy();
         net.shutdownNow();
+        frameExec.shutdownNow();
         super.onDestroy();
     }
 
@@ -320,6 +324,7 @@ public class MainActivity extends Activity {
 
         miniBar.setOnClickListener(v -> setMode(Mode.FULL, true));
         miniPlay.setOnClickListener(v -> togglePlay());
+        findViewById(R.id.mini_next).setOnClickListener(v -> playNext());
         findViewById(R.id.mini_close).setOnClickListener(v -> closePlayer());
 
         buildChips();
@@ -436,7 +441,7 @@ public class MainActivity extends Activity {
 
     private void setupFeed() {
         feedAdapter = new VideoAdapter(false, new VideoAdapter.Listener() {
-            @Override public void onVideo(YouTubeApi.Video v) { openVideo(v); }
+            @Override public void onVideo(YouTubeApi.Video v) { openFromFeed(v); }
             @Override public void onLoadMore() { loadMoreFeed(); }
         });
         feed.setLayoutManager(new LinearLayoutManager(this));
@@ -467,11 +472,46 @@ public class MainActivity extends Activity {
     private void doSearch(String q) {
         q = q.trim();
         if (q.isEmpty()) return;
+        addSearchHistory(q);
         currentQuery = q;
         showSearchBar(true);
         closeSearch();
         if (mode == Mode.FULL) setMode(Mode.MINI, true);
         loadFeed(q, false);
+    }
+
+    private List<String> getSearchHistory() {
+        List<String> out = new ArrayList<>();
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(prefs.getString("search_history", "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                String s = arr.optString(i).trim();
+                if (!s.isEmpty()) out.add(s);
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    private void saveSearchHistory(List<String> list) {
+        org.json.JSONArray arr = new org.json.JSONArray();
+        for (int i = 0; i < list.size() && i < 15; i++) arr.put(list.get(i));
+        prefs.edit().putString("search_history", arr.toString()).apply();
+    }
+
+    private void addSearchHistory(String q) {
+        List<String> list = getSearchHistory();
+        list.remove(q);
+        list.add(0, q);
+        saveSearchHistory(list);
+    }
+
+    private void removeSearchHistory(String q) {
+        List<String> list = getSearchHistory();
+        list.remove(q);
+        saveSearchHistory(list);
+        if (searchInput.getText().toString().trim().isEmpty()) {
+            suggestAdapter.set(list, true);
+        }
     }
 
     private void reloadFeed() {
@@ -581,7 +621,11 @@ public class MainActivity extends Activity {
             @Override public void afterTextChanged(Editable s) {
                 clear.setVisibility(s.length() > 0 ? View.VISIBLE : View.GONE);
                 ui.removeCallbacks(suggestTask);
-                ui.postDelayed(suggestTask, 180);
+                if (s.toString().trim().isEmpty()) {
+                    suggestAdapter.set(getSearchHistory(), true);
+                } else {
+                    ui.postDelayed(suggestTask, 180);
+                }
             }
         });
     }
@@ -595,6 +639,9 @@ public class MainActivity extends Activity {
         searchLayer.animate().alpha(1f).setDuration(150).start();
         searchInput.setText(text == null ? "" : text);
         searchInput.setSelection(searchInput.getText().length());
+        if (text == null || text.trim().isEmpty()) {
+            suggestAdapter.set(getSearchHistory(), true);
+        }
         searchInput.requestFocus();
         InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
         searchInput.postDelayed(() -> imm.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT), 120);
@@ -608,7 +655,7 @@ public class MainActivity extends Activity {
 
     private void loadSuggestions() {
         final String q = searchInput.getText().toString().trim();
-        if (q.isEmpty()) { suggestAdapter.set(Collections.emptyList()); return; }
+        if (q.isEmpty()) { suggestAdapter.set(getSearchHistory(), true); return; }
         net.execute(() -> {
             List<String> list;
             try {
@@ -618,15 +665,17 @@ public class MainActivity extends Activity {
             }
             final List<String> l = list;
             ui.post(() -> {
-                if (q.equals(searchInput.getText().toString().trim())) suggestAdapter.set(l);
+                if (q.equals(searchInput.getText().toString().trim())) suggestAdapter.set(l, false);
             });
         });
     }
 
     private class SuggestAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         private final List<String> items = new ArrayList<>();
+        private boolean isHistory;
 
-        void set(List<String> l) {
+        void set(List<String> l, boolean historyMode) {
+            isHistory = historyMode;
             items.clear();
             items.addAll(l);
             notifyDataSetChanged();
@@ -644,6 +693,12 @@ public class MainActivity extends Activity {
             String s = items.get(pos);
             ((TextView) h.itemView.findViewById(R.id.s_text)).setText(s);
             h.itemView.setOnClickListener(v -> doSearch(s));
+            h.itemView.setOnLongClickListener(v -> {
+                if (!isHistory) return false;
+                removeSearchHistory(s);
+                Toast.makeText(MainActivity.this, "Eliminado del historial", Toast.LENGTH_SHORT).show();
+                return true;
+            });
             h.itemView.findViewById(R.id.s_fill).setOnClickListener(v -> {
                 searchInput.setText(s + " ");
                 searchInput.setSelection(searchInput.getText().length());
@@ -655,13 +710,13 @@ public class MainActivity extends Activity {
     }
 
     // =====================================================================
-    // Pantalla del video
+    // Pantalla del video y cola de reproducción ordenada
     // =====================================================================
 
     private void setupWatch() {
         watchAdapter = new VideoAdapter(true, new VideoAdapter.Listener() {
-            @Override public void onVideo(YouTubeApi.Video v) { openVideo(v); }
-            @Override public void onLoadMore() { /* los relacionados llegan de una vez */ }
+            @Override public void onVideo(YouTubeApi.Video v) { openFromWatch(v); }
+            @Override public void onLoadMore() { loadMoreWatch(); }
         });
         watchAdapter.setHeader(new VideoAdapter.HeaderBinder() {
             @Override
@@ -674,6 +729,12 @@ public class MainActivity extends Activity {
         });
         watchList.setLayoutManager(new LinearLayoutManager(this));
         watchList.setAdapter(watchAdapter);
+    }
+
+    void onSleepTimerChanged() {
+        ui.post(() -> {
+            if (watchAdapter != null) watchAdapter.refreshHeader();
+        });
     }
 
     private void bindHeader(View v) {
@@ -704,6 +765,7 @@ public class MainActivity extends Activity {
         else av.setImageDrawable(null);
         v.findViewById(R.id.channel_box).setOnClickListener(x -> { if (!channel.isEmpty()) doSearch(channel); });
         v.findViewById(R.id.btn_share).setOnClickListener(x -> shareVideo());
+
         TextView loop = v.findViewById(R.id.btn_loop);
         boolean on = prefs.getBoolean("loop", false);
         loop.setTextColor(on ? 0xFFE50914 : 0xFFF1F1F1);
@@ -713,7 +775,27 @@ public class MainActivity extends Activity {
             applySettings();
             watchAdapter.refreshHeader();
         });
-        v.findViewById(R.id.btn_timer).setOnClickListener(x -> chooseTimer());
+
+        TextView timer = v.findViewById(R.id.btn_timer);
+        long leftMin = PlaybackService.sleepAt > 0
+                ? Math.max(0, (PlaybackService.sleepAt - SystemClock.elapsedRealtime() + 59_999) / 60_000) : 0;
+        boolean timerOn = leftMin > 0;
+        timer.setText(timerOn ? leftMin + " min" : "Temporizador");
+        timer.setTextColor(timerOn ? 0xFFE50914 : 0xFFF1F1F1);
+        timer.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(timerOn ? 0xFFE50914 : 0xFFF1F1F1));
+        timer.setOnClickListener(x -> chooseTimer());
+
+        TextView speed = v.findViewById(R.id.btn_speed);
+        float sp = prefs.getFloat("speed", 1f);
+        boolean spCustom = sp != 1f;
+        speed.setText(SettingsActivity.fmtSpeed(sp));
+        speed.setTextColor(spCustom ? 0xFFE50914 : 0xFFF1F1F1);
+        speed.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(spCustom ? 0xFFE50914 : 0xFFF1F1F1));
+        speed.setOnClickListener(x -> chooseSpeed());
+
+        TextView qLabel = v.findViewById(R.id.w_queue_label);
+        int remaining = queueIndex >= 0 ? Math.max(0, queue.size() - 1 - queueIndex) : 0;
+        qLabel.setText(remaining > 0 ? "A continuación · " + remaining + " en cola" : "A continuación");
     }
 
     private void chooseTimer() {
@@ -722,8 +804,96 @@ public class MainActivity extends Activity {
         for (int i = 0; i < mins.length; i++) labels[i] = mins[i] == 0 ? "Desactivar" : mins[i] + " minutos";
         new MaterialAlertDialogBuilder(new ContextThemeWrapper(this, R.style.Theme_RedPlus_Settings))
                 .setTitle("Pausar la reproducción después de")
-                .setItems(labels, (d, i) -> PlaybackService.setSleepTimer(this, mins[i]))
+                .setItems(labels, (d, i) -> {
+                    PlaybackService.setSleepTimer(this, mins[i]);
+                    Toast.makeText(this, mins[i] == 0 ? "Temporizador desactivado"
+                            : "Se pausará en " + mins[i] + " min", Toast.LENGTH_SHORT).show();
+                })
                 .show();
+    }
+
+    private void chooseSpeed() {
+        float cur = prefs.getFloat("speed", 1f);
+        String[] labels = new String[SettingsActivity.SPEEDS.length];
+        int checked = 2;
+        for (int i = 0; i < SettingsActivity.SPEEDS.length; i++) {
+            labels[i] = SettingsActivity.fmtSpeed(SettingsActivity.SPEEDS[i])
+                    + (SettingsActivity.SPEEDS[i] == 1f ? "  (normal)" : "");
+            if (SettingsActivity.SPEEDS[i] == cur) checked = i;
+        }
+        new MaterialAlertDialogBuilder(new ContextThemeWrapper(this, R.style.Theme_RedPlus_Settings))
+                .setTitle("Velocidad")
+                .setSingleChoiceItems(labels, checked, (d, i) -> {
+                    float chosen = SettingsActivity.SPEEDS[i];
+                    prefs.edit().putFloat("speed", chosen).apply();
+                    applySettings();
+                    setSpeed(chosen);
+                    if (player != null) player.setSpeedLabel(SettingsActivity.fmtSpeed(chosen));
+                    if (watchAdapter != null) watchAdapter.refreshHeader();
+                    d.dismiss();
+                })
+                .show();
+    }
+
+    private static String qualityLabel(String q) {
+        if (q == null || q.isEmpty() || "auto".equals(q) || "default".equals(q)) return "Auto";
+        switch (q) {
+            case "highres": return "4K+";
+            case "hd2160": return "2160p";
+            case "hd1440": return "1440p";
+            case "hd1080": return "1080p";
+            case "hd720": return "720p";
+            case "large": return "480p";
+            case "medium": return "360p";
+            case "small": return "240p";
+            case "tiny": return "144p";
+            default: return q;
+        }
+    }
+
+    private void chooseQuality() {
+        if (player == null) return;
+        player.web.evaluateJavascript("window.__redplusQualities?window.__redplusQualities():''", res -> {
+            List<String> codes = new ArrayList<>();
+            codes.add("auto");
+            String active = prefs.getString("quality", "auto");
+            try {
+                String raw = new org.json.JSONArray("[" + res + "]").optString(0, "");
+                if (!raw.isEmpty()) {
+                    org.json.JSONObject obj = new org.json.JSONObject(raw);
+                    org.json.JSONArray levels = obj.optJSONArray("levels");
+                    if (levels != null) {
+                        for (int i = 0; i < levels.length(); i++) {
+                            String lv = levels.optString(i);
+                            if (!lv.isEmpty() && !"auto".equals(lv) && !"default".equals(lv) && !codes.contains(lv)) {
+                                codes.add(lv);
+                            }
+                        }
+                    }
+                }
+            } catch (Exception ignored) { }
+            if (codes.size() == 1) {
+                Collections.addAll(codes, "hd1080", "hd720", "large", "medium", "small", "tiny");
+            }
+            String[] labels = new String[codes.size()];
+            int checked = 0;
+            for (int i = 0; i < codes.size(); i++) {
+                String c = codes.get(i);
+                labels[i] = "auto".equals(c) ? "Automática" : qualityLabel(c);
+                if (c.equals(active)) checked = i;
+            }
+            new MaterialAlertDialogBuilder(new ContextThemeWrapper(this, R.style.Theme_RedPlus_Settings))
+                    .setTitle("Calidad del video")
+                    .setSingleChoiceItems(labels, checked, (d, i) -> {
+                        String chosen = codes.get(i);
+                        prefs.edit().putString("quality", chosen).apply();
+                        applySettings();
+                        runJs("window.__redplusSetQuality&&window.__redplusSetQuality('" + chosen + "')");
+                        player.setQualityLabel(qualityLabel(chosen));
+                        d.dismiss();
+                    })
+                    .show();
+        });
     }
 
     private void shareVideo() {
@@ -735,89 +905,163 @@ public class MainActivity extends Activity {
         startActivity(Intent.createChooser(i, "Compartir"));
     }
 
-    private void openVideo(YouTubeApi.Video v) {
-        openVideo(v, 0, false);
+    // Cola secuencial ordenada: al cambiar de canción siempre sigue exactamente la siguiente.
+    private final List<YouTubeApi.Video> queue = new ArrayList<>();
+    private int queueIndex = -1;
+    private String watchContinuation;
+    private volatile boolean appStopped;
+    private long lastSkipAt;
+
+    /** Abre un video desde el inicio/búsqueda conservando toda la lista en orden como cola. */
+    private void openFromFeed(YouTubeApi.Video v) {
+        if (v == null || v.id == null || v.id.isEmpty()) return;
+        queue.clear();
+        int idx = -1;
+        for (YouTubeApi.Video item : feedAdapter.items()) {
+            if (item == null || item.id == null || item.id.isEmpty()) continue;
+            if (idx < 0 && item.id.equals(v.id)) idx = queue.size();
+            queue.add(item);
+        }
+        if (idx < 0) {
+            queue.add(0, v);
+            idx = 0;
+        }
+        playAtQueueIndex(idx, 0, false);
     }
 
-    /** Abre un video. keepMode = no cambiar de pantalla (p. ej. autoplay desde el mini reproductor). */
-    private void openVideo(YouTubeApi.Video v, int startSec, boolean keepMode) {
-        // Historial para "Anterior" (no se guarda al volver hacia atrás).
-        if (!goingBack && currentVideo != null && !currentVideo.id.isEmpty() && !currentVideo.id.equals(v.id)) {
-            history.addLast(currentVideo);
-            while (history.size() > 50) history.removeFirst();
+    /** Abre un video desde la lista "A continuación" conservando el orden de la cola. */
+    private void openFromWatch(YouTubeApi.Video v) {
+        if (v == null || v.id == null || v.id.isEmpty()) return;
+        for (int i = queueIndex + 1; i < queue.size(); i++) {
+            if (v.id.equals(queue.get(i).id)) {
+                playAtQueueIndex(i, 0, false);
+                return;
+            }
         }
-        goingBack = false;
+        // Video fuera de los pendientes: se inserta justo después del actual junto con los que le siguen.
+        int cut = Math.max(0, Math.min(queueIndex + 1, queue.size()));
+        while (queue.size() > cut) queue.remove(queue.size() - 1);
+        List<YouTubeApi.Video> displayed = new ArrayList<>(watchAdapter.items());
+        int pos = -1;
+        for (int i = 0; i < displayed.size(); i++) {
+            if (displayed.get(i) != null && v.id.equals(displayed.get(i).id)) { pos = i; break; }
+        }
+        if (pos >= 0) {
+            for (int i = pos; i < displayed.size(); i++) {
+                YouTubeApi.Video item = displayed.get(i);
+                if (item != null && item.id != null && !item.id.isEmpty()) queue.add(item);
+            }
+        } else {
+            queue.add(v);
+        }
+        playAtQueueIndex(cut, 0, false);
+    }
+
+    private void openVideoId(String id, int startSec) {
+        YouTubeApi.Video v = new YouTubeApi.Video();
+        v.id = id;
+        queue.clear();
+        queue.add(v);
+        playAtQueueIndex(0, startSec, false);
+    }
+
+    /** Reproduce exactamente el elemento en la posición `idx` de la cola ordenada. */
+    private void playAtQueueIndex(int idx, int startSec, boolean keepMode) {
+        if (idx < 0 || idx >= queue.size()) return;
+        queueIndex = idx;
+        YouTubeApi.Video v = queue.get(idx);
         currentVideo = v;
         currentInfo = null;
+        watchContinuation = null;
         descExpanded = false;
         miniTitle.setText(v.title);
         miniChannel.setText(v.channel);
+        miniThumbId = "";
+        if (miniProgress != null) miniProgress.setProgress(0);
         loadPlayer(v.id, startSec);
+        refreshWatchQueue();
         loadWatchInfo(v.id);
         watchList.scrollToPosition(0);
         if (!keepMode || mode == Mode.NONE) setMode(Mode.FULL, true);
     }
 
-    private final java.util.ArrayDeque<YouTubeApi.Video> history = new java.util.ArrayDeque<>();
-    private boolean goingBack;
-    private volatile boolean appStopped;
+    /** Agrega videos nuevos al final de la cola respetando su orden exacto y sin duplicar. */
+    private int appendToQueue(List<YouTubeApi.Video> list, boolean skipLive) {
+        if (list == null || list.isEmpty()) return 0;
+        java.util.HashSet<String> existing = new java.util.HashSet<>();
+        for (YouTubeApi.Video q : queue) if (q != null && q.id != null) existing.add(q.id);
+        int added = 0;
+        for (YouTubeApi.Video v : list) {
+            if (v == null || v.id == null || v.id.isEmpty()) continue;
+            if (skipLive && v.live) continue;
+            if (existing.add(v.id)) {
+                queue.add(v);
+                added++;
+            }
+        }
+        return added;
+    }
 
-    /** Siguiente canción/video: el primer relacionado que no se haya escuchado hace poco. */
-    private long lastSkipAt;
+    /** Muestra en "A continuación" exactamente las canciones que siguen en la cola. */
+    private void refreshWatchQueue() {
+        List<YouTubeApi.Video> upcoming = new ArrayList<>();
+        if (queueIndex >= 0 && queueIndex + 1 < queue.size()) {
+            upcoming.addAll(queue.subList(queueIndex + 1, queue.size()));
+        }
+        boolean hasMore = watchContinuation != null || (currentInfo == null && upcoming.isEmpty());
+        watchAdapter.set(upcoming, hasMore);
+        if (player != null) {
+            player.setNavState(queueIndex > 0, queueIndex >= 0 && queueIndex + 1 < queue.size());
+        }
+    }
 
+    /** Siguiente canción/video: avanza estrictamente al siguiente elemento de la cola (nunca al azar). */
     void playNext() {
         ui.post(() -> {
             if (currentId.isEmpty()) return;
             long now = SystemClock.uptimeMillis();
-            if (now - lastSkipAt < 700) return;   // doble toque accidental
+            if (now - lastSkipAt < 600) return;   // doble toque accidental
             lastSkipAt = now;
-            YouTubeApi.Video next = pickNext(currentInfo != null && !currentInfo.related.videos.isEmpty()
-                    ? currentInfo.related.videos : watchAdapter.items());
-            if (next != null) { Diag.log("siguiente: " + next.id); openVideo(next, 0, true); return; }
-            // Aún no llegaron los relacionados (p. ej. con la pantalla apagada): se piden y se sigue.
+            if (queueIndex >= 0 && queueIndex + 1 < queue.size()) {
+                Diag.log("siguiente en cola (" + (queueIndex + 2) + "/" + queue.size() + "): " + queue.get(queueIndex + 1).id);
+                playAtQueueIndex(queueIndex + 1, 0, true);
+                return;
+            }
+            // Se acabó la cola actual: agregamos los relacionados en orden y avanzamos al primero.
+            if (currentInfo != null && appendToQueue(currentInfo.related.videos, true) > 0 && queueIndex + 1 < queue.size()) {
+                Diag.log("siguiente (relacionados en orden): " + queue.get(queueIndex + 1).id);
+                playAtQueueIndex(queueIndex + 1, 0, true);
+                return;
+            }
             final String id = currentId;
-            Diag.log("siguiente: buscando relacionados");
+            Diag.log("siguiente: cargando más canciones para la cola");
             net.execute(() -> {
                 YouTubeApi.WatchInfo w;
                 try { w = YouTubeApi.watch(id); } catch (Exception e) { w = null; }
                 final YouTubeApi.WatchInfo info = w;
                 ui.post(() -> {
                     if (info == null || !id.equals(currentId)) return;
-                    YouTubeApi.Video n = pickNext(info.related.videos);
-                    if (n != null) openVideo(n, 0, true);
+                    currentInfo = info;
+                    watchContinuation = info.related.continuation;
+                    if (appendToQueue(info.related.videos, true) > 0 && queueIndex + 1 < queue.size()) {
+                        playAtQueueIndex(queueIndex + 1, 0, true);
+                    }
                 });
             });
         });
     }
 
-    /** Anterior: si ya avanzó más de 5 s, vuelve al inicio; si no, al video anterior. */
+    /** Anterior: si ya avanzó más de 5 s, vuelve al inicio; si no, a la canción anterior de la cola. */
     void playPrevious() {
         ui.post(() -> {
             if (currentId.isEmpty()) return;
-            if (player.position() > 5000 || history.isEmpty()) { seekTo(0); return; }
-            goingBack = true;
-            openVideo(history.removeLast(), 0, true);
+            if (player.position() > 5000 || queueIndex <= 0) { seekTo(0); return; }
+            Diag.log("anterior en cola (" + queueIndex + "/" + queue.size() + "): " + queue.get(queueIndex - 1).id);
+            playAtQueueIndex(queueIndex - 1, 0, true);
         });
     }
 
-    private YouTubeApi.Video pickNext(List<YouTubeApi.Video> list) {
-        if (list == null || list.isEmpty()) return null;
-        java.util.HashSet<String> recent = new java.util.HashSet<>();
-        recent.add(currentId);
-        for (YouTubeApi.Video h : history) recent.add(h.id);
-        for (YouTubeApi.Video v : list) if (v != null && v.id != null && !recent.contains(v.id) && !v.live) return v;
-        for (YouTubeApi.Video v : list) if (v != null && v.id != null && !v.id.equals(currentId)) return v;
-        return null;
-    }
-
-    private void openVideoId(String id, int startSec) {
-        YouTubeApi.Video v = new YouTubeApi.Video();
-        v.id = id;
-        openVideo(v, startSec, false);
-    }
-
     private void loadWatchInfo(final String id) {
-        watchAdapter.set(Collections.emptyList(), true);
         net.execute(() -> {
             YouTubeApi.WatchInfo w;
             try {
@@ -828,11 +1072,56 @@ public class MainActivity extends Activity {
             final YouTubeApi.WatchInfo info = w;
             ui.post(() -> {
                 if (!id.equals(currentId)) return;
-                if (info == null) { watchAdapter.loadMoreFailed(); return; }
+                if (info == null) {
+                    watchAdapter.loadMoreFailed();
+                    return;
+                }
                 currentInfo = info;
-                if (!info.title.isEmpty()) miniTitle.setText(info.title);
-                if (!info.channel.isEmpty()) miniChannel.setText(info.channel);
-                watchAdapter.set(info.related.videos, false);
+                watchContinuation = info.related.continuation;
+                if (!info.title.isEmpty()) {
+                    miniTitle.setText(info.title);
+                    if (currentVideo != null && currentVideo.title.isEmpty()) currentVideo.title = info.title;
+                }
+                if (!info.channel.isEmpty()) {
+                    miniChannel.setText(info.channel);
+                    if (currentVideo != null && currentVideo.channel.isEmpty()) currentVideo.channel = info.channel;
+                }
+                // Si quedan pocas canciones en la cola, rellenamos el final con relacionados en orden
+                // sin alterar las canciones que ya estaban en cola.
+                int remaining = queueIndex >= 0 ? queue.size() - 1 - queueIndex : 0;
+                if (remaining < 3) {
+                    appendToQueue(info.related.videos, true);
+                }
+                refreshWatchQueue();
+            });
+        });
+    }
+
+    private void loadMoreWatch() {
+        final String token = watchContinuation;
+        final String id = currentId;
+        if (token == null) { watchAdapter.loadMoreFailed(); return; }
+        net.execute(() -> {
+            YouTubeApi.Page p;
+            try {
+                p = YouTubeApi.more("next", token);
+            } catch (Exception e) {
+                p = null;
+            }
+            final YouTubeApi.Page page = p;
+            ui.post(() -> {
+                if (!id.equals(currentId)) return;
+                if (page == null || page.videos.isEmpty()) { watchAdapter.loadMoreFailed(); return; }
+                watchContinuation = page.continuation;
+                int before = queue.size();
+                int added = appendToQueue(page.videos, true);
+                if (added > 0) {
+                    watchAdapter.add(new ArrayList<>(queue.subList(before, queue.size())), watchContinuation != null);
+                    watchAdapter.refreshHeader();
+                    if (player != null) player.setNavState(queueIndex > 0, queueIndex + 1 < queue.size());
+                } else {
+                    watchAdapter.loadMoreFailed();
+                }
             });
         });
     }
@@ -846,6 +1135,8 @@ public class MainActivity extends Activity {
         player = new PlayerView(this);
         player.setVisibility(View.GONE);
         player.setElevation(dp(10));
+        player.setSpeedLabel(SettingsActivity.fmtSpeed(prefs.getFloat("speed", 1f)));
+        player.setQualityLabel(qualityLabel(prefs.getString("quality", "auto")));
         root.addView(player, new FrameLayout.LayoutParams(dp(10), dp(10), Gravity.TOP | Gravity.START));
 
         configureWeb(player.web);
@@ -857,6 +1148,10 @@ public class MainActivity extends Activity {
             @Override public void onTogglePlay() { togglePlay(); }
             @Override public void onSeek(double sec) { seekTo(sec); }
             @Override public void onSeekBy(int sec) { seek(sec); }
+            @Override public void onPrevious() { playPrevious(); }
+            @Override public void onNext() { playNext(); }
+            @Override public void onSpeed() { chooseSpeed(); }
+            @Override public void onQuality() { chooseQuality(); }
             @Override public void onRetry() {
                 if (currentId.isEmpty()) return;
                 player.hideError();
@@ -945,6 +1240,8 @@ public class MainActivity extends Activity {
         if (!pageReady || player == null) { loadPlayerInternal(id, startSec); return; }
         // Rápido: cambiar el video dentro del reproductor que ya está abierto.
         currentId = id;
+        player.reset();
+        if (mode == Mode.MINI) updateMiniThumb();
         final int gen = ++loadGen;
         player.web.evaluateJavascript("window.__redplusLoad?window.__redplusLoad('" + id + "'," + startSec + "):false", r -> {
             if (gen != loadGen) return;
@@ -1077,7 +1374,7 @@ public class MainActivity extends Activity {
         boolean live = mode == Mode.MINI && miniLive;
         player.setTranslationZ(mode == Mode.MINI && !live ? -dp(30) : 0);
         runJs("window.__redplusMini&&window.__redplusMini(" + live + "," + MINI_W + "," + MINI_H + ")");
-        runJs("window.__redplusMiniFrames&&window.__redplusMiniFrames(" + (mode == Mode.MINI) + ","
+        runJs("window.__redplusMiniFrames&&window.__redplusMiniFrames(" + (mode == Mode.MINI && !appStopped) + ","
                 + dp(MINI_W) + "," + dp(MINI_H) + ")");
         if (live) {
             // Miniatura en vivo: una "ventana" de 114x64 sobre la esquina del reproductor, que
@@ -1211,18 +1508,28 @@ public class MainActivity extends Activity {
     /** Aplica los ajustes guardados (también llamado desde la pantalla de Ajustes). */
     void applySettings() {
         runJs("window.__redplusSetCfg&&window.__redplusSetCfg(" + cfgJson() + ")");
+        ui.post(() -> {
+            if (player != null) {
+                player.setSpeedLabel(SettingsActivity.fmtSpeed(prefs.getFloat("speed", 1f)));
+                player.setQualityLabel(qualityLabel(prefs.getString("quality", "auto")));
+            }
+            if (watchAdapter != null) watchAdapter.refreshHeader();
+        });
     }
 
     private String cfgJson() {
-        return String.format(Locale.US, "{adblock:%b,sponsorblock:%b,loop:%b,speed:%s,player:true,fullvolume:%b}",
+        String quality = prefs.getString("quality", "auto").replace("'", "");
+        return String.format(Locale.US, "{adblock:%b,sponsorblock:%b,loop:%b,speed:%s,player:true,fullvolume:%b,quality:'%s'}",
                 prefs.getBoolean("adblock", true), prefs.getBoolean("sponsorblock", true),
                 prefs.getBoolean("loop", false), Float.toString(prefs.getFloat("speed", 1f)),
-                prefs.getBoolean("fullvolume", true));
+                prefs.getBoolean("fullvolume", true), quality);
     }
 
     private class Bridge {
         @JavascriptInterface
         public void onState(boolean isPlaying, String title, String author, String id, long durationMs, long positionMs) {
+            // Ignora eventos residuales o cambios no pedidos de YouTube (RedPlus controla la cola).
+            if (id != null && !id.isEmpty() && !currentId.isEmpty() && !id.equals(currentId)) return;
             if (!isPlaying) ui.post(() -> {
                 long now = SystemClock.uptimeMillis();
                 if (mode == Mode.MINI && miniLive && now - miniEnteredAt < 6000 && now - userPauseAt > 2000) {
@@ -1230,25 +1537,12 @@ public class MainActivity extends Activity {
                 }
             });
             playing = isPlaying;
-            ui.post(() -> {
-                miniPlay.setImageResource(isPlaying ? R.drawable.ic_pause : R.drawable.ic_play);
-                // YouTube pasó solo a otro video: actualizamos la información.
-                if (id != null && id.length() == 11 && !id.equals(currentId) && !currentId.isEmpty()) {
-                    currentId = id;
-                    YouTubeApi.Video v = new YouTubeApi.Video();
-                    v.id = id;
-                    v.title = title == null ? "" : title;
-                    currentVideo = v;
-                    currentInfo = null;
-                    miniTitle.setText(v.title);
-                    loadWatchInfo(id);
-                }
-            });
+            ui.post(() -> miniPlay.setImageResource(isPlaying ? R.drawable.ic_pause : R.drawable.ic_play));
             String t = currentInfo != null && !currentInfo.title.isEmpty() ? currentInfo.title
                     : (currentVideo != null && !currentVideo.title.isEmpty() ? currentVideo.title : title);
             String a = currentInfo != null && !currentInfo.channel.isEmpty() ? currentInfo.channel
                     : (currentVideo != null && !currentVideo.channel.isEmpty() ? currentVideo.channel : author);
-            PlaybackService.updateState(MainActivity.this, isPlaying, t, a, id, durationMs, positionMs);
+            PlaybackService.updateState(MainActivity.this, isPlaying, t, a, currentId.isEmpty() ? id : currentId, durationMs, positionMs);
         }
 
         @JavascriptInterface
@@ -1263,18 +1557,18 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public String framesWanted() { return mode == Mode.MINI ? dp(MINI_W) + "x" + dp(MINI_H) : ""; }
+        public String framesWanted() { return (!appStopped && mode == Mode.MINI) ? dp(MINI_W) + "x" + dp(MINI_H) : ""; }
 
         @JavascriptInterface
         public void onFrame(String jpegBase64) {
-            if (mode != Mode.MINI || frameBusy) return;   // si va atrasado, se salta cuadros
+            if (appStopped || mode != Mode.MINI || frameBusy) return;   // si va atrasado o en segundo plano, se salta
             frameBusy = true;
             frameExec.execute(() -> {
                 try {
                     byte[] data = android.util.Base64.decode(jpegBase64, android.util.Base64.DEFAULT);
                     final android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length);
                     if (bmp != null) ui.post(() -> {
-                        if (mode == Mode.MINI && miniThumb != null) {
+                        if (!appStopped && mode == Mode.MINI && miniThumb != null) {
                             miniThumbId = currentId;   // ya no hace falta la imagen fija
                             miniThumb.setImageBitmap(bmp);
                         }

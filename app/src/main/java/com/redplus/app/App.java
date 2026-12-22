@@ -24,6 +24,7 @@ public class App extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        NextDns.enabled = getSharedPreferences("redplus", MODE_PRIVATE).getBoolean("nextdns", true);
         http = new OkHttpClient.Builder()
                 .dns(new Dns() {
                     @Override

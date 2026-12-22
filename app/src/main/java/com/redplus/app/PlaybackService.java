@@ -13,6 +13,8 @@ import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.Icon;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
@@ -25,14 +27,16 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import okhttp3.Request;
+import okhttp3.Response;
 
 /**
  * Servicio en primer plano que mantiene viva la reproducción con la pantalla apagada:
  * notificación con controles, controles en pantalla de bloqueo con carátula, WakeLock,
- * WifiLock, temporizador de apagado y pausa al desconectar audífonos.
+ * WifiLock, foco de audio, temporizador de apagado y pausa al desconectar audífonos.
  */
 public class PlaybackService extends Service {
 
@@ -49,11 +53,16 @@ public class PlaybackService extends Service {
     private static final int NOTIF_ID = 42;
 
     /** Momento (elapsedRealtime) en que se apagará la música; 0 = sin temporizador. */
-    static long sleepAt = 0;
+    static volatile long sleepAt = 0;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ExecutorService artExec = Executors.newSingleThreadExecutor();
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
+    private AudioManager audioManager;
+    private AudioFocusRequest focusRequest;
+    private boolean hasAudioFocus;
+    private boolean pausedByFocusLoss;
     private MediaSession session;
     private boolean playing;
     private boolean noisyRegistered;
@@ -63,10 +72,32 @@ public class PlaybackService extends Service {
     private long duration, position;
     private Bitmap artwork;
 
+    private final AudioManager.OnAudioFocusChangeListener focusListener = change -> {
+        MainActivity a = MainActivity.instance;
+        if (change == AudioManager.AUDIOFOCUS_LOSS) {
+            hasAudioFocus = false;
+            pausedByFocusLoss = false;
+            if (a != null && playing) a.pause();
+        } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+                || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+            if (a != null && playing) {
+                pausedByFocusLoss = true;
+                a.pause();
+            }
+        } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
+            hasAudioFocus = true;
+            if (pausedByFocusLoss) {
+                pausedByFocusLoss = false;
+                if (a != null) a.play();
+            }
+        }
+    };
+
     private final BroadcastReceiver noisy = new BroadcastReceiver() {
         @Override
         public void onReceive(Context c, Intent i) {
             // Se desconectaron los audífonos / Bluetooth: pausamos para no sonar por el altavoz.
+            pausedByFocusLoss = false;
             MainActivity a = MainActivity.instance;
             if (a != null) a.pause();
         }
@@ -74,8 +105,12 @@ public class PlaybackService extends Service {
 
     private final Runnable sleepRunnable = () -> {
         sleepAt = 0;
+        pausedByFocusLoss = false;
         MainActivity a = MainActivity.instance;
-        if (a != null) a.pause();
+        if (a != null) {
+            a.pause();
+            a.onSleepTimerChanged();
+        }
         refresh();
     };
 
@@ -93,7 +128,12 @@ public class PlaybackService extends Service {
     }
 
     static void setSleepTimer(Context ctx, int minutes) {
-        send(ctx, new Intent(ctx, PlaybackService.class).setAction(ACTION_SLEEP).putExtra("minutes", minutes));
+        sleepAt = minutes > 0 ? SystemClock.elapsedRealtime() + minutes * 60_000L : 0;
+        if (running) {
+            send(ctx, new Intent(ctx, PlaybackService.class).setAction(ACTION_SLEEP).putExtra("minutes", minutes));
+        }
+        MainActivity a = MainActivity.instance;
+        if (a != null) a.onSleepTimerChanged();
     }
 
     private static void send(Context ctx, Intent i) {
@@ -110,6 +150,18 @@ public class PlaybackService extends Service {
     public void onCreate() {
         super.onCreate();
         running = true;
+        audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (audioManager != null) {
+            AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build();
+            focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(attrs)
+                    .setOnAudioFocusChangeListener(focusListener, handler)
+                    .build();
+        }
+
         NotificationManager nm = getSystemService(NotificationManager.class);
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Reproducción", NotificationManager.IMPORTANCE_LOW);
         ch.setShowBadge(false);
@@ -118,8 +170,8 @@ public class PlaybackService extends Service {
         session = new MediaSession(this, "RedPlus");
         session.setCallback(new MediaSession.Callback() {
             @Override public void onPlay() { act(MainActivity::play); }
-            @Override public void onPause() { act(MainActivity::pause); }
-            @Override public void onStop() { act(MainActivity::pause); }
+            @Override public void onPause() { pausedByFocusLoss = false; act(MainActivity::pause); }
+            @Override public void onStop() { pausedByFocusLoss = false; act(MainActivity::pause); }
             @Override public void onFastForward() { act(a -> a.seek(10)); }
             @Override public void onRewind() { act(a -> a.seek(-10)); }
             @Override public void onSkipToNext() { act(MainActivity::playNext); }
@@ -128,6 +180,13 @@ public class PlaybackService extends Service {
         });
         session.setActive(true);
         updateSession();
+
+        // Si el usuario programó el temporizador antes de iniciar la reproducción, se arma aquí.
+        if (sleepAt > 0) {
+            long delay = sleepAt - SystemClock.elapsedRealtime();
+            if (delay > 0) handler.postDelayed(sleepRunnable, delay);
+            else sleepAt = 0;
+        }
 
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
@@ -147,6 +206,7 @@ public class PlaybackService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent != null ? intent.getAction() : null;
         if (ACTION_TOGGLE.equals(action)) {
+            pausedByFocusLoss = false;
             act(MainActivity::togglePlay);
         } else if (ACTION_REWIND.equals(action)) {
             act(a -> a.seek(-10));
@@ -184,11 +244,26 @@ public class PlaybackService extends Service {
                 artwork = null;
                 if (!id.isEmpty()) loadArtwork(id);
             }
+            setAudioFocus(playing);
             setLocks(playing);
             setNoisy(playing);
             refresh();
         }
         return START_NOT_STICKY;
+    }
+
+    private void setAudioFocus(boolean on) {
+        if (audioManager == null || focusRequest == null) return;
+        if (on) {
+            if (!hasAudioFocus) {
+                int res = audioManager.requestAudioFocus(focusRequest);
+                hasAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
+            }
+            pausedByFocusLoss = false;
+        } else if (hasAudioFocus && !pausedByFocusLoss) {
+            audioManager.abandonAudioFocusRequest(focusRequest);
+            hasAudioFocus = false;
+        }
     }
 
     private void refresh() {
@@ -197,20 +272,26 @@ public class PlaybackService extends Service {
     }
 
     private void loadArtwork(final String id) {
-        new Thread(() -> {
+        artExec.execute(() -> {
             Bitmap bmp = null;
-            for (String q : new String[]{"maxresdefault", "hqdefault"}) {
+            for (String q : new String[]{"hqdefault", "mqdefault"}) {
                 try {
-                    HttpURLConnection c = (HttpURLConnection)
-                            new URL("https://i.ytimg.com/vi/" + id + "/" + q + ".jpg").openConnection();
-                    c.setConnectTimeout(6000);
-                    c.setReadTimeout(6000);
-                    if (c.getResponseCode() == 200) {
-                        try (InputStream in = c.getInputStream()) {
-                            bmp = BitmapFactory.decodeStream(in);
+                    Request req = new Request.Builder()
+                            .url("https://i.ytimg.com/vi/" + id + "/" + q + ".jpg")
+                            .build();
+                    try (Response r = App.http.newCall(req).execute()) {
+                        if (r.isSuccessful() && r.body() != null) {
+                            byte[] bytes = r.body().bytes();
+                            BitmapFactory.Options opts = new BitmapFactory.Options();
+                            opts.inJustDecodeBounds = true;
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+                            int sample = 1;
+                            while (opts.outWidth / sample > 512 || opts.outHeight / sample > 512) sample *= 2;
+                            opts.inJustDecodeBounds = false;
+                            opts.inSampleSize = sample;
+                            bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
                         }
                     }
-                    c.disconnect();
                     if (bmp != null) break;
                 } catch (Exception ignored) {
                 }
@@ -222,7 +303,7 @@ public class PlaybackService extends Service {
                     refresh();
                 }
             });
-        }).start();
+        });
     }
 
     private void setNoisy(boolean on) {
@@ -329,8 +410,11 @@ public class PlaybackService extends Service {
         running = false;
         handler.removeCallbacksAndMessages(null);
         sleepAt = 0;
+        pausedByFocusLoss = false;
+        setAudioFocus(false);
         setLocks(false);
         setNoisy(false);
+        artExec.shutdownNow();
         if (session != null) session.release();
         super.onDestroy();
     }

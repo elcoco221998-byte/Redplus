@@ -39,6 +39,21 @@ public class SettingsActivity extends AppCompatActivity {
         bindSwitch(R.id.row_fullvol, R.id.sw_fullvol, "fullvolume", true);
         bindSwitch(R.id.row_mini, R.id.sw_mini, "autoplay", true);
 
+        MaterialSwitch swDns = findViewById(R.id.sw_nextdns);
+        swDns.setChecked(prefs.getBoolean("nextdns", true));
+        findViewById(R.id.row_nextdns).setOnClickListener(v -> {
+            boolean val = !prefs.getBoolean("nextdns", true);
+            prefs.edit().putBoolean("nextdns", val).apply();
+            swDns.setChecked(val);
+            NextDns.enabled = val;
+            NextDns.clearCache();
+        });
+
+        findViewById(R.id.row_clear_history).setOnClickListener(v -> {
+            prefs.edit().remove("search_history").apply();
+            android.widget.Toast.makeText(this, "Historial de búsquedas borrado", android.widget.Toast.LENGTH_SHORT).show();
+        });
+
         findViewById(R.id.row_speed).setOnClickListener(v -> chooseSpeed());
         findViewById(R.id.row_bg).setOnClickListener(v -> chooseBgMode());
         findViewById(R.id.row_timer).setOnClickListener(v -> chooseTimer());

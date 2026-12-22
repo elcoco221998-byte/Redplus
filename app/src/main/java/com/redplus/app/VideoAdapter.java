@@ -63,12 +63,26 @@ class VideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     }
 
     void add(List<YouTubeApi.Video> list, boolean more) {
+        boolean hadMore = hasMore;
         int start = offset() + items.size();
-        items.addAll(list);
-        hasMore = more;
         loadingMore = false;
-        notifyDataSetChanged();
-        if (start < 0) notifyItemRangeInserted(start, list.size());
+        hasMore = more;
+        if (list.isEmpty()) {
+            if (hadMore && !more) notifyItemRemoved(start);
+            else if (!hadMore && more) notifyItemInserted(start);
+            return;
+        }
+        items.addAll(list);
+        if (hadMore && more) {
+            notifyItemRangeInserted(start, list.size());
+        } else if (hadMore) {
+            notifyItemRemoved(start);
+            notifyItemRangeInserted(start, list.size());
+        } else if (more) {
+            notifyItemRangeInserted(start, list.size() + 1);
+        } else {
+            notifyItemRangeInserted(start, list.size());
+        }
     }
 
     void clear() {
@@ -129,9 +143,10 @@ class VideoAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     }
 
     void loadMoreFailed() {
+        boolean hadMore = hasMore;
         loadingMore = false;
         hasMore = false;
-        notifyDataSetChanged();
+        if (hadMore) notifyItemRemoved(offset() + items.size());
     }
 
     class VH extends RecyclerView.ViewHolder {
