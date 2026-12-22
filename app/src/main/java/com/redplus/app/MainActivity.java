@@ -1215,6 +1215,10 @@ public class MainActivity extends Activity {
         Diag.log("YouTube: " + status + (reason.isEmpty() ? "" : " - " + reason));
         if ("OK".equals(status) || currentId.isEmpty()) return;
         if ("LIVE_STREAM_OFFLINE".equals(status)) { player.showError(reason.isEmpty() ? "Esta transmisión no ha empezado" : reason); return; }
+        if ("LOGIN_REQUIRED".equals(status)) {
+            retryOrFail("YouTube pidió iniciar sesión para este video (Ajustes › Cuenta).");
+            return;
+        }
         retryOrFail(reason);
     }
 

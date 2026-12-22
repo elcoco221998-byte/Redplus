@@ -13,8 +13,6 @@ import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.Icon;
-import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
@@ -36,7 +34,11 @@ import okhttp3.Response;
 /**
  * Servicio en primer plano que mantiene viva la reproducción con la pantalla apagada:
  * notificación con controles, controles en pantalla de bloqueo con carátula, WakeLock,
- * WifiLock, foco de audio, temporizador de apagado y pausa al desconectar audífonos.
+ * WifiLock, temporizador de apagado y pausa al desconectar audífonos.
+ *
+ * Nota: NO solicita AudioFocus aquí porque el propio WebView/Chromium ya gestiona
+ * el foco de audio del <video>; pedir AUDIOFOCUS_GAIN desde el servicio le quita el
+ * foco al WebView y hace que pause la reproducción al instante.
  */
 public class PlaybackService extends Service {
 
@@ -59,10 +61,6 @@ public class PlaybackService extends Service {
     private final ExecutorService artExec = Executors.newSingleThreadExecutor();
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
-    private AudioManager audioManager;
-    private AudioFocusRequest focusRequest;
-    private boolean hasAudioFocus;
-    private boolean pausedByFocusLoss;
     private MediaSession session;
     private boolean playing;
     private boolean noisyRegistered;
@@ -72,32 +70,10 @@ public class PlaybackService extends Service {
     private long duration, position;
     private Bitmap artwork;
 
-    private final AudioManager.OnAudioFocusChangeListener focusListener = change -> {
-        MainActivity a = MainActivity.instance;
-        if (change == AudioManager.AUDIOFOCUS_LOSS) {
-            hasAudioFocus = false;
-            pausedByFocusLoss = false;
-            if (a != null && playing) a.pause();
-        } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
-                || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
-            if (a != null && playing) {
-                pausedByFocusLoss = true;
-                a.pause();
-            }
-        } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
-            hasAudioFocus = true;
-            if (pausedByFocusLoss) {
-                pausedByFocusLoss = false;
-                if (a != null) a.play();
-            }
-        }
-    };
-
     private final BroadcastReceiver noisy = new BroadcastReceiver() {
         @Override
         public void onReceive(Context c, Intent i) {
             // Se desconectaron los audífonos / Bluetooth: pausamos para no sonar por el altavoz.
-            pausedByFocusLoss = false;
             MainActivity a = MainActivity.instance;
             if (a != null) a.pause();
         }
@@ -105,7 +81,6 @@ public class PlaybackService extends Service {
 
     private final Runnable sleepRunnable = () -> {
         sleepAt = 0;
-        pausedByFocusLoss = false;
         MainActivity a = MainActivity.instance;
         if (a != null) {
             a.pause();
@@ -150,18 +125,6 @@ public class PlaybackService extends Service {
     public void onCreate() {
         super.onCreate();
         running = true;
-        audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
-        if (audioManager != null) {
-            AudioAttributes attrs = new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build();
-            focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                    .setAudioAttributes(attrs)
-                    .setOnAudioFocusChangeListener(focusListener, handler)
-                    .build();
-        }
-
         NotificationManager nm = getSystemService(NotificationManager.class);
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Reproducción", NotificationManager.IMPORTANCE_LOW);
         ch.setShowBadge(false);
@@ -170,8 +133,8 @@ public class PlaybackService extends Service {
         session = new MediaSession(this, "RedPlus");
         session.setCallback(new MediaSession.Callback() {
             @Override public void onPlay() { act(MainActivity::play); }
-            @Override public void onPause() { pausedByFocusLoss = false; act(MainActivity::pause); }
-            @Override public void onStop() { pausedByFocusLoss = false; act(MainActivity::pause); }
+            @Override public void onPause() { act(MainActivity::pause); }
+            @Override public void onStop() { act(MainActivity::pause); }
             @Override public void onFastForward() { act(a -> a.seek(10)); }
             @Override public void onRewind() { act(a -> a.seek(-10)); }
             @Override public void onSkipToNext() { act(MainActivity::playNext); }
@@ -206,7 +169,6 @@ public class PlaybackService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent != null ? intent.getAction() : null;
         if (ACTION_TOGGLE.equals(action)) {
-            pausedByFocusLoss = false;
             act(MainActivity::togglePlay);
         } else if (ACTION_REWIND.equals(action)) {
             act(a -> a.seek(-10));
@@ -244,26 +206,11 @@ public class PlaybackService extends Service {
                 artwork = null;
                 if (!id.isEmpty()) loadArtwork(id);
             }
-            setAudioFocus(playing);
             setLocks(playing);
             setNoisy(playing);
             refresh();
         }
         return START_NOT_STICKY;
-    }
-
-    private void setAudioFocus(boolean on) {
-        if (audioManager == null || focusRequest == null) return;
-        if (on) {
-            if (!hasAudioFocus) {
-                int res = audioManager.requestAudioFocus(focusRequest);
-                hasAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
-            }
-            pausedByFocusLoss = false;
-        } else if (hasAudioFocus && !pausedByFocusLoss) {
-            audioManager.abandonAudioFocusRequest(focusRequest);
-            hasAudioFocus = false;
-        }
     }
 
     private void refresh() {
@@ -410,8 +357,6 @@ public class PlaybackService extends Service {
         running = false;
         handler.removeCallbacksAndMessages(null);
         sleepAt = 0;
-        pausedByFocusLoss = false;
-        setAudioFocus(false);
         setLocks(false);
         setNoisy(false);
         artExec.shutdownNow();

@@ -104,13 +104,18 @@
   }
   function checkPlayability(o) {
     var ps = o && o.playabilityStatus;
-    if (!ps || !o.videoDetails) return;
+    if (!ps || !ps.status) return;
+    if (ps.status === 'OK' && !o.videoDetails) return;
     var reason = ps.reason || '';
     try {
       var em = ps.errorScreen && ps.errorScreen.playerErrorMessageRenderer;
       if (em) reason = textOf(em.reason) || reason;
+      var pi = ps.errorScreen && ps.errorScreen.playerInterstitialRenderer;
+      if (pi && pi.content && pi.content.interstitialViewModel && pi.content.interstitialViewModel.title) {
+        reason = pi.content.interstitialViewModel.title.content || reason;
+      }
     } catch (e) {}
-    reportPlayability(ps.status || '?', reason);
+    reportPlayability(ps.status, reason);
   }
   // Sonido completo: YouTube baja el volumen de las canciones fuertes ("normalización");
   // quitando estos datos el video suena a su volumen original.
@@ -475,6 +480,13 @@
   }
 
   function domError() {
+    try {
+      var pr = window.ytInitialPlayerResponse;
+      if (pr && pr.playabilityStatus && pr.playabilityStatus.status && pr.playabilityStatus.status !== 'OK') {
+        checkPlayability(pr);
+        return;
+      }
+    } catch (e) {}
     var e = document.querySelector('.ytp-error .ytp-error-content-wrap-reason, ytm-player-error-message-renderer, .player-error-message-container, .ytp-error-content');
     var t = e && e.textContent ? e.textContent.trim() : '';
     if (t) reportPlayability('DOM_ERROR', t.slice(0, 200));
@@ -510,6 +522,7 @@
     var p = ytp();
     if (!p || typeof p.loadVideoById !== 'function' || !/^[\w-]{11}$/.test(id)) return false;
     try { history.replaceState(history.state, '', '/watch?v=' + id); } catch (e) {}
+    try { window.ytInitialPlayerResponse = null; } catch (e) {}
     window.__redplusUserPaused = false;
     endedFor = '';
     wdCount = 0;
@@ -525,21 +538,22 @@
     try { p.loadVideoById({ videoId: id, startSeconds: start || 0 }); } catch (e) { log('spa error ' + e); return false; }
     log('spa load ' + id);
     setTimeout(function () {
-      var ok = false;
-      try { var d = p.getVideoData && p.getVideoData(); ok = !!d && d.video_id === id; } catch (e) {}
+      var idOk = false;
+      try { var d = p.getVideoData && p.getVideoData(); idOk = !!d && d.video_id === id; } catch (e) {}
       var v = document.querySelector('video');
-      if (ok) {
+      var mediaOk = !!(v && (v.readyState >= 1 || (isFinite(v.duration) && v.duration > 0)));
+      if (idOk && mediaOk) {
         disableAutonav();
         var sp = on('speed', 1);
-        if (v && sp && sp !== 1 && !isAd()) { try { v.playbackRate = sp; } catch (e) {} }
+        if (sp && sp !== 1 && !isAd()) { try { v.playbackRate = sp; } catch (e) {} }
         var qPref = on('quality', 'auto');
         if (qPref && qPref !== 'auto') applyQuality(qPref);
-        if (v && v.paused && !window.__redplusUserPaused) doPlay('spa');
+        if (v.paused && !window.__redplusUserPaused) doPlay('spa');
       } else {
-        log('spa no cambió');
+        log('spa no arrancó (idOk=' + idOk + ' mediaOk=' + mediaOk + ')');
         try { var b = bridge(); if (b && b.onFastFail) b.onFastFail(id); } catch (e) {}
       }
-    }, 2500);
+    }, 3000);
     return true;
   };
   window.__redplusQualities = function () {

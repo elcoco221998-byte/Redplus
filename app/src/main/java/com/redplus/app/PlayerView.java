@@ -131,7 +131,7 @@ public class PlayerView extends FrameLayout {
         prevBtn.setOnClickListener(v -> { if (listener != null) listener.onPrevious(); poke(); });
         ImageView rew = icon(R.drawable.ic_replay10, 40);
         rew.setOnClickListener(v -> { seekBy(-10); poke(); });
-        playBtn = icon(R.drawable.ic_pause, 60);
+        playBtn = icon(R.drawable.ic_play, 60);
         playBtn.setOnClickListener(v -> { if (listener != null) listener.onTogglePlay(); poke(); });
         ImageView fwd = icon(R.drawable.ic_forward10, 40);
         fwd.setOnClickListener(v -> { seekBy(10); poke(); });
@@ -288,9 +288,9 @@ public class PlayerView extends FrameLayout {
         if (dur > 0 && errorText.getVisibility() == VISIBLE) hideError();
         posMs = pos;
         durMs = dur;
+        playBtn.setImageResource(isPlaying ? R.drawable.ic_pause : R.drawable.ic_play);
         if (playing != isPlaying) {
             playing = isPlaying;
-            playBtn.setImageResource(isPlaying ? R.drawable.ic_pause : R.drawable.ic_play);
             if (isPlaying && controls.getVisibility() == VISIBLE) poke();
             if (!isPlaying) handler.removeCallbacks(hideControls);
         }
@@ -314,6 +314,8 @@ public class PlayerView extends FrameLayout {
 
     void reset() {
         hideError();
+        playing = false;
+        playBtn.setImageResource(R.drawable.ic_play);
         onTick(0, 0, false, true);
         showControls(false);
     }
